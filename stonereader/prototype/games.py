@@ -59,16 +59,21 @@ def save_games(logs_dir: Path, saved_dir: Path) -> list[Game]:
 
     What couldn't be saved comes back as games to list, so it isn't lost quietly.
     """
-    problems = []
-    for session in sessions(logs_dir):
+    problems: list[str] = []
+    try:
+        found = sessions(logs_dir)
+    except OSError as exc:
+        logger.exception("could not look in %s", logs_dir)
+        found = []
+        problems.append(f"StoneReader could not look for new games: {exc}")
+    for session in found:
         for name in ("Power.log", "Decks.log"):
             try:
                 save(session / name, saved_dir / session.name / f"{name}.gz")
             except OSError as exc:
                 logger.exception("could not save %s from %s", name, session)
-                text = f"StoneReader could not save {session.name}: {exc}"
-                problems.append(Game(text, [Row(text, text)]))
-    return problems
+                problems.append(f"StoneReader could not save {session.name}: {exc}")
+    return [Game(text, [Row(text, text)]) for text in problems]
 
 
 def load_games(saved_dir: Path, cards: Cards) -> Iterator[Game]:

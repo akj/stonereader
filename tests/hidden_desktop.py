@@ -209,9 +209,9 @@ def _start(desktop: str, args: list[str], env: dict[str, str]) -> _ProcessInfo:
 
 def _text(window: wintypes.HWND, child: int) -> str:
     """Return a list's item, or what any other window says it is."""
-    text = ctypes.create_unicode_buffer(1000)
-    _user32.GetClassNameW(window, text, len(text))
-    if child > 0 and text.value == "ListBox":
+    kind, text = (ctypes.create_unicode_buffer(1000) for _ in range(2))
+    _user32.GetClassNameW(window, kind, len(kind))
+    if child > 0 and kind.value == "ListBox":
         length = _user32.SendMessageW(window, _LB_GETTEXTLEN, child - 1, None)
         # The row can change before it's copied, and nothing limits the copy.
         text = ctypes.create_unicode_buffer(max(length, 0) + 10_000)

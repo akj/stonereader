@@ -269,11 +269,23 @@ def test_a_damaged_copy_is_mended_while_hearthstone_has_the_log(
     games = play(tmp_path, WIN)
     session = "Hearthstone_2026_01_02_21_00_00"
     copy = tmp_path / "saved" / session / "Power.log.gz"
-    copy.write_bytes(copy.read_bytes()[:1000])
+    damaged = copy.read_bytes()[:1000]
+    copy.write_bytes(damaged)
     [broken] = load_games(tmp_path / "saved", CARDS)
 
     assert broken.title == "Unreadable game, January 2, 9:00 PM"
     assert play(tmp_path, WIN) == games
+    # Some of it might still be rescued, if the log had less.
+    assert [p.read_bytes() for p in copy.parent.glob("*.damaged")] == [damaged]
+
+
+def test_logs_that_cannot_be_opened_say_so(tmp_path: Path) -> None:
+    in_the_way = tmp_path / "Logs"
+    in_the_way.write_text("not a folder", encoding="utf-8")
+
+    [problem] = save_games(in_the_way, tmp_path / "saved")
+
+    assert problem.title.startswith("StoneReader could not look for new games: ")
 
 
 def test_a_damaged_game_does_not_hide_older_ones(tmp_path: Path) -> None:

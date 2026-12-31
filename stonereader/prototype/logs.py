@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from itertools import chain, groupby
 from pathlib import Path
+from time import time_ns
 from typing import Any
 
 from hslog import LogParser
@@ -63,11 +64,20 @@ class _Stretch:
 
 def sessions(folder: Path, log: str = "Power.log") -> list[Path]:
     """Return the session folders that recorded a game, newest first."""
-    return sorted(
-        (path.parent for path in folder.glob(f"Hearthstone_????_??_??_??_??_??/{log}")),
-        key=lambda session: session.name,
-        reverse=True,
-    )
+    try:
+        found = [each for each in folder.iterdir() if _began(each)]
+    except FileNotFoundError:  # Nothing has been saved yet.
+        return []
+    found = [session for session in found if (session / log).exists()]
+    return sorted(found, key=lambda session: session.name, reverse=True)
+
+
+def _began(session: Path) -> datetime | None:
+    """Return when a session started, or None if it isn't Hearthstone's folder."""
+    try:
+        return datetime.strptime(session.name, _SESSION)
+    except ValueError:
+        return None
 
 
 def save(log: Path, copy: Path) -> None:
@@ -84,18 +94,21 @@ def save(log: Path, copy: Path) -> None:
             )
     except FileNotFoundError:  # Not every session logs decks.
         return
+    saved = damaged = b""
     try:
         saved = _unpack(copy)
     except FileNotFoundError:
-        saved = b""
+        pass
     except _DAMAGED:
-        # Someone might still rescue what the log no longer has.
-        copy.replace(copy.with_name(f"{copy.name}.damaged"))
-        saved = b""
+        damaged = copy.read_bytes()
     if not now.startswith(saved):
         raise OSError(f"Hearthstone's {log.name} no longer has all that was saved")
-    if now != saved:
-        write(copy, gzip.compress(now, compresslevel=6))
+    if now == saved:
+        return
+    if damaged:
+        # Someone might still rescue what the log no longer has.
+        write(copy.with_name(f"{copy.name}.{time_ns()}.damaged"), damaged)
+    write(copy, gzip.compress(now, compresslevel=6))
 
 
 def games(saved_dir: Path) -> Iterator[GameLog]:
@@ -110,10 +123,7 @@ def games(saved_dir: Path) -> Iterator[GameLog]:
 
 def _stretches(session: Path) -> Iterator[_Stretch]:
     """Yield a session's games and reconnects, newest first."""
-    try:
-        began = datetime.strptime(session.name, _SESSION)
-    except ValueError:  # Not one of Hearthstone's folders.
-        return
+    began = datetime.strptime(session.name, _SESSION)
     try:
         log = _unpack(session / "Power.log.gz")
     except (OSError, *_DAMAGED):

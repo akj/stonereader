@@ -34,9 +34,11 @@ def main() -> None:
     sys.setswitchinterval(0.0002)
     configure_logging()
     app = wx.App()
-    # Two at once could save over each other. Each user's folder gets one,
-    # however Windows spells it.
-    only = wx.SingleInstanceChecker(SAVED_DIR.resolve().as_posix().lower())
+    # Two at once could save over each other. A folder has one number, however
+    # many ways there are to write its name.
+    SAVED_DIR.mkdir(parents=True, exist_ok=True)
+    folder = SAVED_DIR.stat()
+    only = wx.SingleInstanceChecker(f"StoneReader {folder.st_dev} {folder.st_ino}")
     if only.IsAnotherRunning():
         show_running()
         return
