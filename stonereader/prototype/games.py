@@ -13,10 +13,12 @@ from hearthstone.enums import FormatType, GameTag, GameType, PlayState, Zone
 from hslog import packets
 from hslog.export import FriendlyPlayerExporter
 
+from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.logs import GameLog, games, sessions
 from stonereader.prototype.story import Row, tell
 from stonereader.prototype.table import Table
+from stonereader.prototype.wording import count
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,7 @@ _MODES: dict[int, str] = {
     GameType.GT_TAVERNBRAWL: "Tavern Brawl",
 }
 _BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
+_DUOS = {mode for mode in _BATTLEGROUNDS if "DUO" in mode.name}
 _FORMATS: dict[int, str] = {
     FormatType.FT_WILD: "Wild",
     FormatType.FT_STANDARD: "Standard",
@@ -74,12 +77,22 @@ def _read_or_explain(log: GameLog, cards: Cards) -> Game:
 def read_game(log: GameLog, cards: Cards) -> Game:
     """Tell one game, whatever its mode."""
     when = _when(log)
-    if log.game_type in _BATTLEGROUNDS:
-        text = "Battlegrounds replays aren't readable yet."
-        return Game(f"Battlegrounds, {when}", [Row(text, text)])
+    if log.game_type in _DUOS:
+        text = "Battlegrounds Duos replays aren't readable yet."
+        return Game(f"Battlegrounds Duos, {when}", [Row(text, text)])
     if not log.trees:
         raise ValueError("its first line in the log is garbled")
     table = Table(cards, _me(log))
+    if log.game_type in _BATTLEGROUNDS:
+        rows = battlegrounds.tell(log.trees, table)
+        parts = [
+            rows[-1].text,
+            table.name(table.hero(True)),
+            count(battlegrounds.rounds(table), "round"),
+            "Battlegrounds",
+            when,
+        ]
+        return Game(", ".join(parts), rows)
     rows = tell(log.trees, table)
     if not rows:
         text = "Hearthstone's log has no plays for this game."
@@ -92,7 +105,7 @@ def read_game(log: GameLog, cards: Cards) -> Game:
     parts = [
         f"{result} against {table.classes[False]}",
         log.deck or table.classes[True],
-        f"{turns} turn{'s' * (turns != 1)}",
+        count(turns, "turn"),
         mode,
         when,
     ]

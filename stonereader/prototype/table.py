@@ -96,6 +96,7 @@ _KEYWORDS = (
     (GameTag.STEALTH, "stealth"),
     (GameTag.FROZEN, "frozen"),
     (GameTag.POISONOUS, "poisonous"),
+    (GameTag.VENOMOUS, "venomous"),
     (GameTag.LIFESTEAL, "lifesteal"),
     (GameTag.WINDFURY, "windfury"),
     (GameTag.REBORN, "reborn"),
@@ -109,6 +110,14 @@ def entity_id(entity: Any) -> int:
     if isinstance(entity, int):
         return entity
     return getattr(entity, "entity_id", None) or 0
+
+
+def life(hero: Entity) -> str:
+    """Return a hero's health, such as "14 health and 5 armor"."""
+    if hero.health <= 0:
+        return "no health left"
+    armor = hero.tag(GameTag.ARMOR)
+    return f"{hero.health} health" + (f" and {armor} armor" if armor else "")
 
 
 def walk(packet: Any) -> Iterator[Any]:
@@ -187,12 +196,8 @@ class Table:
         return options[number]
 
     def life(self, mine: bool) -> str:
-        """Return a hero's health, such as "14 health and 5 armor"."""
-        hero = self.hero(mine)
-        if hero.health <= 0:
-            return "no health left"
-        armor = hero.tag(GameTag.ARMOR)
-        return f"{hero.health} health" + (f" and {armor} armor" if armor else "")
+        """Return a side's health, such as "14 health and 5 armor"."""
+        return life(self.hero(mine))
 
     def stats(self) -> dict[int, tuple[int, int]]:
         """Return every minion's attack and full health, to spot buffs."""
