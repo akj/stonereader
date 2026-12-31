@@ -51,18 +51,25 @@ def load_games(logs_dir: Path, cards: Cards) -> Iterator[Game]:
     """Yield every game Hearthstone still has a log for, newest first."""
     for session in sessions(logs_dir):
         try:
-            logged = list(games(session))
+            for log in games(session):
+                yield _read_or_explain(log, cards)
         except (OSError, ValueError) as exc:
             logger.warning("could not read %s: %s", session, exc)
-            continue
-        yield from (read_game(log, cards) for log in reversed(logged))
+
+
+def _read_or_explain(log: GameLog, cards: Cards) -> Game:
+    """Keep one unreadable game from hiding the rest."""
+    try:
+        return read_game(log, cards)
+    except Exception as exc:
+        logger.exception("could not read the game from %s", log.started)
+        text = f"StoneReader could not read this game: {exc!r}"
+        return Game(f"Unreadable game, {_when(log)}", [Row(text, text)])
 
 
 def read_game(log: GameLog, cards: Cards) -> Game:
     """Tell one game, whatever its mode."""
-    when = f"{log.started:%B} {log.started.day}, {log.started:%I:%M %p}".replace(
-        ", 0", ", "
-    )
+    when = _when(log)
     if "BATTLEGROUNDS" in GameType(log.game_type).name:
         text = "Battlegrounds replays aren't readable yet."
         return Game(f"Battlegrounds, {when}", [Row(text, text)])
@@ -82,3 +89,8 @@ def read_game(log: GameLog, cards: Cards) -> Game:
         when,
     ]
     return Game(", ".join(parts), rows)
+
+
+def _when(log: GameLog) -> str:
+    at = log.started
+    return f"{at:%B} {at.day}, {at.hour % 12 or 12}:{at:%M %p}"

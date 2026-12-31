@@ -39,6 +39,16 @@ class GameLog:
     format_type: int
 
 
+@dataclass(frozen=True)
+class _Span:
+    """Where one game's lines are in the log."""
+
+    start: int
+    end: int
+    at: datetime
+    seed: bytes
+
+
 def sessions(logs_dir: Path) -> list[Path]:
     """Return the session folders that recorded a game, newest first."""
     return sorted(
@@ -49,41 +59,40 @@ def sessions(logs_dir: Path) -> list[Path]:
 
 
 def games(session: Path) -> Iterator[GameLog]:
-    """Yield a session's games in the order they were played."""
+    """Yield a session's games, newest first."""
     began = datetime.strptime(session.name, _SESSION)
     log = (session / "Power.log").read_bytes()
     starts = [(match.start(), match[1]) for match in _GAME_STARTS.finditer(log)]
     ends = [start for start, _ in starts[1:]] + [len(log)]
-    queued = _queued_decks(session, began)
-    previous = began
-    pending: list[tuple[int, int, datetime]] = []
+    # A reconnect starts the same game again, which its seed gives away.
+    spans: list[list[_Span]] = []
     for (start, stamp), end in zip(starts, ends, strict=True):
-        at = _moment(began, stamp.decode())
-        if pending and _seed(log, start) != _seed(log, pending[0][0]):
-            yield _read(log, pending, queued, previous)
-            previous = pending[-1][2]
-            pending = []
-        pending.append((start, end, at))
-    if pending:
-        yield _read(log, pending, queued, previous)
+        seed = _seed(log, start)
+        if not spans or spans[-1][0].seed != seed:
+            spans.append([])
+        spans[-1].append(_Span(start, end, _moment(began, stamp.decode()), seed))
+    queued = _queued_decks(session, began)
+    for number in reversed(range(len(spans))):
+        previous = spans[number - 1][-1].at if number else began
+        yield _read(log, spans[number], queued, previous)
 
 
 def _read(
     log: bytes,
-    spans: list[tuple[int, int, datetime]],
+    spans: list[_Span],
     queued: list[tuple[datetime, str]],
     previous: datetime,
 ) -> GameLog:
-    """Parse one game. A reconnect starts the same game again in a new span."""
+    """Parse one game. Its deck was queued since the game before it began."""
     parser = LogParser()
-    for start, end, _ in spans:
-        for line in log[start:end].decode("utf-8", "replace").splitlines():
+    for span in spans:
+        for line in log[span.start : span.end].decode("utf-8", "replace").splitlines():
             # Each packet is logged twice. PowerTaskList repeats it on screen.
             # The options offered to the player aren't part of the story.
             if "GameState." in line[:40] and "Option" not in line[:60]:
                 _read_line(parser, line)
     parser.flush()
-    started = spans[0][2]
+    started = spans[0].at
     deck = next((n for at, n in reversed(queued) if previous <= at <= started), "")
     return GameLog(
         started=started,
