@@ -201,7 +201,8 @@ class _Story:
         if became_hero:
             # A new hero takes over the old one's armor, which isn't a gain.
             carried = table.fact("armor", subject, armor[table.mine(subject)])
-            moment.facts = [fact for fact in moment.facts if fact != carried]
+            if carried in moment.facts:
+                moment.facts.remove(carried)
         return moment
 
     def _trigger(self, block: packets.Block) -> None:
@@ -575,7 +576,7 @@ def _tidy(facts: list[Fact]) -> list[Fact]:
     """
     kept: list[Fact] = []
     for fact in facts:
-        if fact.kind in ("got", "drew") and fact.mine:
+        if fact.kind in ("drew", "got", "took") and fact.mine:
             chosen = [f for f in kept if f.kind == "chose" and f.name == fact.name]
             if chosen:
                 at = kept.index(chosen[0])

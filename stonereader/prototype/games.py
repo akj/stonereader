@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 
 from hearthstone.enums import FormatType, GameTag, GameType, PlayState, Zone
@@ -79,6 +81,9 @@ def read_game(log: GameLog, cards: Cards) -> Game:
         raise ValueError("its first line in the log is garbled")
     table = Table(cards, _me(log))
     rows = tell(log.trees, table)
+    if not rows:
+        text = "Hearthstone's log has no plays for this game."
+        rows = [Row(text, text)]
     result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
     turns = table.players[True].tag(GameTag.TURN)
     mode = _MODES.get(log.game_type, "Other mode")
@@ -97,15 +102,19 @@ def read_game(log: GameLog, cards: Cards) -> Game:
 def _me(log: GameLog) -> int:
     """Return the player whose cards the log can see."""
     for tree in log.trees:
+        # A reconnect starts by listing every card, with only your hand face up.
+        # A card the opponent shows later must not count as yours.
+        listed = takewhile(lambda p: not isinstance(p, packets.Block), tree.packets)
+        entities = [p for p in listed if isinstance(p, packets.FullEntity)]
+        face_up = Counter(
+            dict(entity.tags).get(GameTag.CONTROLLER)
+            for entity in entities
+            if entity.card_id and dict(entity.tags).get(GameTag.ZONE) == Zone.HAND
+        )
+        found = max(face_up, key=face_up.__getitem__, default=None)
         # A game that reconnects early may not show either hand at first.
-        if found := FriendlyPlayerExporter(tree).export():
+        if found := found or FriendlyPlayerExporter(tree).export():
             return found
-    # A new session that reconnects lists a whole hand, already face up.
-    for packet in (packet for tree in log.trees for packet in tree.packets):
-        if isinstance(packet, packets.FullEntity) and packet.card_id:
-            tags = dict(packet.tags)
-            if tags.get(GameTag.ZONE) == Zone.HAND:
-                return tags[GameTag.CONTROLLER]
     return 1
 
 
