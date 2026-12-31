@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import gzip
 import logging
-import os
 import re
 import zlib
 from collections.abc import Iterator
@@ -26,6 +25,8 @@ from typing import Any
 from hslog import LogParser
 from hslog.exceptions import NoSuchEnum
 
+from stonereader.prototype.files import write
+
 logger = logging.getLogger(__name__)
 
 _SESSION = "Hearthstone_%Y_%m_%d_%H_%M_%S"
@@ -36,7 +37,7 @@ _SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
 _QUEUED = re.compile(
     r"^I (\S+) Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$", re.MULTILINE
 )
-_UNREADABLE = (OSError, EOFError, ValueError, zlib.error)
+_DAMAGED = (gzip.BadGzipFile, EOFError, zlib.error)
 
 
 @dataclass(frozen=True)
@@ -70,31 +71,29 @@ def sessions(folder: Path, log: str = "Power.log") -> list[Path]:
 
 
 def save(session: Path, saved_dir: Path) -> None:
-    """Copy a session's logs, unless nothing was added since the last copy."""
+    """Keep a copy of what a session's logs say, if they say more than it does."""
     for name in ("Power.log", "Decks.log"):
-        log, copy = session / name, saved_dir / session.name / f"{name}.gz"
+        copy = saved_dir / session.name / f"{name}.gz"
         try:
-            changed = log.stat().st_mtime_ns
+            with (session / name).open("rb") as lines:
+                now = b"".join(
+                    [
+                        line
+                        for line in lines
+                        # Power.log repeats each packet once it's on screen.
+                        if name != "Power.log" or b"GameState." in line[:40]
+                    ]
+                )
         except FileNotFoundError:  # Not every session logs decks.
             continue
-        if copy.exists() and copy.stat().st_mtime_ns == changed:
-            continue
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        # Another StoneReader may be saving the same session.
-        partial = copy.with_suffix(f".{os.getpid()}.partial")
-        with log.open("rb") as lines, partial.open("wb") as file:
-            with gzip.GzipFile(fileobj=file, mode="wb") as packed:
-                # Power.log repeats each packet once it's on screen.
-                packed.writelines(
-                    line
-                    for line in lines
-                    if name != "Power.log" or b"GameState." in line[:40]
-                )
-            # Hearthstone will delete the original, so this must reach the disk.
-            file.flush()
-            os.fsync(file.fileno())
-        os.utime(partial, ns=(changed, changed))
-        partial.replace(copy)
+        try:
+            saved = _unpack(copy)
+        except (FileNotFoundError, *_DAMAGED):
+            saved = b""
+        if len(now) < len(saved):
+            raise OSError(f"Hearthstone's {name} is shorter than the saved copy")
+        if now != saved:
+            write(copy, gzip.compress(now, compresslevel=6))
 
 
 def games(saved_dir: Path) -> Iterator[GameLog]:
@@ -111,9 +110,14 @@ def _stretches(session: Path) -> Iterator[_Stretch]:
     """Yield a session's games and reconnects, newest first."""
     try:
         began = datetime.strptime(session.name, _SESSION)
+    except ValueError:  # Not one of Hearthstone's folders.
+        return
+    try:
         log = _unpack(session / "Power.log.gz")
-    except _UNREADABLE:  # One broken session must not hide the others.
+    except (OSError, *_DAMAGED):
+        # A game without a log is listed as unreadable, which says what's gone.
         logger.exception("could not read %s", session)
+        yield _Stretch(began, session.name.encode(), deck="", log=b"")
         return
     found = list(_GAME_STARTS.finditer(log))
     times = _dated(began, [match[1].decode("utf-8", "replace") for match in found])
@@ -124,8 +128,9 @@ def _stretches(session: Path) -> Iterator[_Stretch]:
         # A game's deck was queued since the one before it began.
         previous = times[number - 1] if number else began
         deck = next((name for t, name in reversed(queued) if previous <= t <= at), "")
-        seed = _SEED.search(log, start, start + 4096)
-        yield _Stretch(at, seed[1] if seed else str(at).encode(), deck, log[start:end])
+        match = _SEED.search(log, start, min(end, start + 4096))
+        seed = match[1] if match else f"{session.name} {number}".encode()
+        yield _Stretch(at, seed, deck, log[start:end])
         end = start
 
 
@@ -137,7 +142,10 @@ def _read(stretches: list[_Stretch]) -> GameLog:
             # The options offered to the player aren't part of the story.
             if "Option" not in line[:60]:
                 _read_line(parser, line)
-    parser.flush()
+    try:
+        parser.flush()
+    except Exception as exc:  # The game broke off in a line hslog waits to finish.
+        logger.debug("skipped the end of a log: %s", exc)
     return GameLog(
         started=stretches[0].at,
         deck=stretches[0].deck,
@@ -164,7 +172,7 @@ def _read_line(parser: LogParser, line: str) -> None:
 def _queued_decks(session: Path, began: datetime) -> list[tuple[datetime, str]]:
     try:
         text = _unpack(session / "Decks.log.gz").decode("utf-8", "replace")
-    except _UNREADABLE:
+    except (OSError, *_DAMAGED):
         return []
     found = _QUEUED.findall(text)
     times = _dated(began, [stamp for stamp, _ in found])

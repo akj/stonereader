@@ -33,5 +33,5 @@ def test_saved_games_open_after_hearthstone_deletes_its_logs(tmp_path: Path) -> 
     (home / ".stonereader").mkdir(parents=True)
     # A new copy counts as downloaded just now.
     shutil.copyfile(FIXTURES / "cards.json", home / ".stonereader" / "cards.json")
-    env = os.environ | {"USERPROFILE": str(home), "ProgramFiles(x86)": str(tmp_path)}
+    env = os.environ | {"USERPROFILE": str(home), "PROGRAMFILES(X86)": str(tmp_path)}
     drive(["-m", "stonereader.prototype"], env, partial(_look_back, session))

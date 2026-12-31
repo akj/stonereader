@@ -246,17 +246,52 @@ def test_a_game_saved_too_early_is_saved_again(tmp_path: Path) -> None:
     assert played.title.startswith("Won against Death Knight")
 
 
-def test_games_that_cannot_be_saved_say_so(tmp_path: Path) -> None:
-    (tmp_path / "saved").write_text("in the way", encoding="utf-8")
-    session = tmp_path / "Hearthstone_2026_01_02_21_00_00"
-    session.mkdir()
-    (session / "Power.log").write_text(WIN, encoding="utf-8")
+def test_a_log_that_lost_games_leaves_the_saved_ones_and_says_so(
+    tmp_path: Path,
+) -> None:
+    games = play(tmp_path, REWIND + WIN)
+    log = tmp_path / "Hearthstone_2026_01_02_21_00_00" / "Power.log"
+    log.write_text(WIN, encoding="utf-8")
 
     [problem] = save_games(tmp_path, tmp_path / "saved")
 
-    assert problem.title.startswith(
+    assert problem.title == (
         "StoneReader could not save the games in Hearthstone_2026_01_02_21_00_00: "
+        "Hearthstone's Power.log is shorter than the saved copy"
     )
+    assert list(load_games(tmp_path / "saved", CARDS)) == games
+
+
+def test_a_damaged_copy_is_mended_while_hearthstone_has_the_log(
+    tmp_path: Path,
+) -> None:
+    games = play(tmp_path, WIN)
+    session = "Hearthstone_2026_01_02_21_00_00"
+    copy = tmp_path / "saved" / session / "Power.log.gz"
+    copy.write_bytes(copy.read_bytes()[:1000])
+    [broken] = load_games(tmp_path / "saved", CARDS)
+
+    assert broken.title == "Unreadable game, January 2, 9:00 PM"
+    assert play(tmp_path, WIN) == games
+
+
+def test_a_damaged_game_does_not_hide_older_ones(tmp_path: Path) -> None:
+    # Cut off as the mulligan is dealt, with both names and one of its cards gone.
+    dealt = WIN[: WIN.index("  Entities[3]=")].rpartition("\n")[0]
+    damaged = re.sub(r".*(PlayerName=|FULL_ENTITY .*ID=58 ).*\n", "", dealt)
+
+    games = play(tmp_path, f"{REWIND}{damaged}\n")
+
+    assert len(games) == 2
+    assert games[1].title.startswith("Won against Rogue, Giants Druid")
+
+
+def test_a_game_cut_short_stays_apart_from_the_next(tmp_path: Path) -> None:
+    start = WIN.partition("\n")[0].replace("D 02:27:", "D 02:20:")
+
+    [won, _cut_short] = play(tmp_path, f"{start}\n{WIN}")
+
+    assert won.title.endswith("January 3, 2:27 AM")
 
 
 class _Response(io.BytesIO):
@@ -279,6 +314,26 @@ def test_old_card_names_survive_a_failed_download(
         return answer
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert load_cards(cache).name("A") == "Wisp"
+
+
+def test_a_card_file_in_use_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cards.json"
+    cache.write_text('[{"id": "A", "name": "Wisp"}]', encoding="utf-8")
+    monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *_args, **_kwargs: _Response(b"[]")
+    )
+
+    def in_use(_path: Path) -> bytes:
+        raise PermissionError
+
+    with monkeypatch.context() as context:
+        context.setattr(Path, "read_bytes", in_use)
+        load_cards(cache)
 
     assert load_cards(cache).name("A") == "Wisp"
 

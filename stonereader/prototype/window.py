@@ -6,6 +6,7 @@ the screen reader does its own reading, spelling and braille.
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import threading
 from collections.abc import Callable, Iterable
@@ -16,7 +17,9 @@ from stonereader.prototype.games import Game
 
 logger = logging.getLogger(__name__)
 
+_TITLE = "StoneReader games"
 _MARGIN = 8
+_SW_RESTORE = 9
 
 
 class _List(wx.ListBox):
@@ -44,7 +47,7 @@ class GamesFrame(wx.Frame):
     """Lists the games ``load`` yields. Enter opens one in its own window."""
 
     def __init__(self, load: Callable[[], Iterable[Game]]) -> None:
-        super().__init__(None, title="StoneReader games", size=wx.Size(900, 600))
+        super().__init__(None, title=_TITLE, size=wx.Size(900, 600))
         self._load = load
         self._games: list[Game] = []
         self._loading = 0
@@ -194,6 +197,16 @@ class GameFrame(wx.Frame):
             event.Skip()
         else:
             self.step_heading(step)
+
+
+def show_running() -> None:
+    """Go to the StoneReader that's already open, or say that there is one."""
+    user32 = ctypes.windll.user32
+    window = user32.FindWindowW(None, _TITLE)
+    if user32.IsIconic(window):
+        user32.ShowWindow(window, _SW_RESTORE)
+    if not user32.SetForegroundWindow(window):  # Windows can refuse.
+        wx.MessageBox("StoneReader is already open.", _TITLE)
 
 
 def _add_menu(

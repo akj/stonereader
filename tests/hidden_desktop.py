@@ -67,7 +67,6 @@ class _ProcessInfo(ctypes.Structure):
 
 _user32.CreateDesktopW.restype = wintypes.HANDLE
 _user32.SetThreadDesktop.argtypes = [wintypes.HANDLE]
-_user32.CloseDesktop.argtypes = [wintypes.HANDLE]
 _user32.EnumDesktopWindows.argtypes = [wintypes.HANDLE, _EnumWindows, wintypes.LPARAM]
 _user32.SetWinEventHook.argtypes = [
     wintypes.DWORD,
@@ -186,7 +185,9 @@ def _drive[T](args: list[str], env: dict[str, str], script: Callable[[App], T]) 
 def _start(desktop: str, args: list[str], env: dict[str, str]) -> _ProcessInfo:
     startup = _StartupInfo(cb=ctypes.sizeof(_StartupInfo), lpDesktop=desktop)
     process = _ProcessInfo()
-    block = "".join(f"{key}={value}\0" for key, value in sorted(env.items())) + "\0"
+    # Windows wants each name once, whatever its case. The last one counts.
+    env = {name.upper(): value for name, value in env.items()}
+    block = "".join(f"{name}={value}\0" for name, value in sorted(env.items())) + "\0"
     _check(
         _kernel32.CreateProcessW(
             None,
@@ -208,11 +209,12 @@ def _start(desktop: str, args: list[str], env: dict[str, str]) -> _ProcessInfo:
 
 def _text(window: wintypes.HWND, child: int) -> str:
     """Return a list's item, or what any other window says it is."""
-    length = _user32.SendMessageW(window, _LB_GETTEXTLEN, child - 1, None)
-    if child > 0 and length != _LB_ERR:
-        item = ctypes.create_unicode_buffer(length + 1)
-        _user32.SendMessageW(window, _LB_GETTEXT, child - 1, item)
-        return item.value
+    if child > 0:
+        length = _user32.SendMessageW(window, _LB_GETTEXTLEN, child - 1, None)
+        if length != _LB_ERR:
+            item = ctypes.create_unicode_buffer(length + 1)
+            _user32.SendMessageW(window, _LB_GETTEXT, child - 1, item)
+            return item.value
     title = ctypes.create_unicode_buffer(1000)
     _user32.GetWindowTextW(window, title, len(title))
     return title.value

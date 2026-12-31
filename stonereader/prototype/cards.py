@@ -14,6 +14,7 @@ from typing import Any
 from hearthstone.enums import GameTag, Zone
 
 from stonereader.models.card import CARD_CLASS_NAMES, card_text
+from stonereader.prototype.files import write
 
 logger = logging.getLogger(__name__)
 
@@ -100,14 +101,17 @@ def load_cards(path: Path = CACHE_PATH) -> Cards:
             _download(path)
         except Exception as exc:  # A dropped connection has many names.
             logger.warning("could not download card data: %s", exc)
-    return Cards(_cached(path))
+    try:
+        return Cards(_cached(path))
+    except OSError as exc:
+        logger.warning("no card data: %s", exc)
+        return Cards([])
 
 
 def _cached(path: Path) -> list[dict[str, Any]]:
     try:
         return json.loads(path.read_bytes())
-    except (OSError, ValueError) as exc:
-        logger.warning("no card data: %s", exc)
+    except (FileNotFoundError, ValueError):
         return []
 
 
@@ -119,7 +123,4 @@ def _download(path: Path) -> None:
             body = gzip.decompress(body)
     # Cards leave the data over time, but saved games still have them.
     cards = {card["id"]: card for card in [*_cached(path), *json.loads(body)]}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_suffix(".partial")
-    partial.write_text(json.dumps([*cards.values()]), encoding="utf-8")
-    partial.replace(path)
+    write(path, json.dumps([*cards.values()]).encode())
