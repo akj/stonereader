@@ -72,6 +72,8 @@ class GamesFrame(wx.Frame):
         problem = "No games found. Hearthstone hasn't kept a log of any"
         try:
             for game in self._load():
+                if loading != self._loading:
+                    return  # A refresh started over.
                 wx.CallAfter(self._add, loading, game)
         except Exception as exc:
             logger.exception("could not load games")
@@ -79,7 +81,7 @@ class GamesFrame(wx.Frame):
         wx.CallAfter(self._finish, loading, problem)
 
     def _add(self, loading: int, game: Game) -> None:
-        # A refresh leaves the load it replaced still running.
+        # A game from before a refresh can still be on its way here.
         if not self or loading != self._loading:
             return
         self._games.append(game)

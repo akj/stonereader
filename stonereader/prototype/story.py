@@ -12,6 +12,7 @@ from hearthstone.enums import (
     CardType,
     ChoiceType,
     GameTag,
+    Mulligan,
     PlayState,
     Step,
     Zone,
@@ -26,6 +27,7 @@ from stonereader.prototype.table import (
     Table,
     entity_id,
     leaves,
+    walk,
 )
 
 
@@ -51,7 +53,10 @@ class _Before:
 
 @dataclass
 class _Moment:
-    """A play or trigger still collecting what it caused."""
+    """A play or trigger still collecting what it caused.
+
+    ``subject`` is a copy of the card that acted, as it was when revealed.
+    """
 
     subject: Entity
     head: str
@@ -81,7 +86,9 @@ class _Story:
         self.rows: list[Row] = []
         self.moment: _Moment | None = None
         self.choices: dict[int, packets.Choices] = {}
-        self.replaced: list[str] = []
+        self.triggered: set[int] = set()
+        self.dealt: list[Any] = []
+        self.opened = False
         self.conceded: bool | None = None
         self.finished = False
 
@@ -94,6 +101,11 @@ class _Story:
 
     def read(self, packet: Any) -> None:
         """Read one packet from the top of the log's cause-and-effect tree."""
+        self.triggered |= {
+            entity_id(inside.entity)
+            for inside in walk(packet)
+            if isinstance(inside, packets.Block) and inside.type == BlockType.TRIGGER
+        }
         if not isinstance(packet, packets.Block):
             self._during(self._facts([packet]))
         elif packet.type in (BlockType.PLAY, BlockType.ATTACK, BlockType.DECK_ACTION):
@@ -119,11 +131,12 @@ class _Story:
 
     def _play(self, block: packets.Block) -> _Moment:
         table = self.table
-        subject = table.entity(block.entity)
-        came_from = subject.zone
+        entity = table.entity(block.entity)
+        came_from = entity.zone
+        card_id = entity.card_id or _revealed(block, entity)
         before = self._before()
         facts = self._facts(leaves(block))
-        # An unrevealed card names itself inside its own block.
+        subject = replace(entity, card_id=card_id, tags=dict(entity.tags))
         name = table.name(subject)
         who = "You" if table.mine(subject) else "Opponent"
         target = table.entity(block.target) if entity_id(block.target) else None
@@ -145,6 +158,7 @@ class _Story:
             "discarded",
             "equipped",
             "hero",
+            "left",  # Magnetic minions join another one.
             "secret",
             "shuffled",
             "summoned",
@@ -170,8 +184,7 @@ class _Story:
             self.close()
         before = self._before()
         name = table.name(subject)
-        packets_inside = list(leaves(block))
-        facts = self._facts(packets_inside)
+        facts = self._facts(leaves(block))
         if self.moment is not None:
             # Buffs that run out together are one row.
             self._during(facts)
@@ -184,13 +197,15 @@ class _Story:
             unseen = all(fact.kind == "drew" and fact.name == HIDDEN for fact in facts)
             if table.game.tag(GameTag.STEP) != Step.BEGIN_MULLIGAN and not unseen:
                 self.moment = _Moment(subject, "", before, facts)
+        elif name == HIDDEN and not self.opened:
+            pass  # A card nobody has seen, acting before the mulligan is over.
         elif subject.id != table.game.id:
             card = _capital(_owned(name, table.mine(subject)))
             head = "" if fades and not facts else f"{card} triggered"
             shown = any(
                 isinstance(packet, packets.MetaData)
                 and subject.id in map(entity_id, packet.info)
-                for packet in packets_inside
+                for packet in leaves(block)
             )
             known = name != HIDDEN and not fades
             self.moment = _Moment(
@@ -220,15 +235,15 @@ class _Story:
         offered = self.choices.get(packet.id)
         if offered is None or entity_id(packet.entity) != table.players[True].id:
             return []
+        if offered.type == ChoiceType.MULLIGAN:
+            self.dealt = offered.choices
+            return []
         chosen = {entity_id(choice) for choice in packet.choices}
         passed = tuple(
             table.name(table.entity(choice))
             for choice in offered.choices
             if entity_id(choice) not in chosen
         )
-        if offered.type == ChoiceType.MULLIGAN:
-            self.replaced = list(passed)
-            return []
         return [
             replace(table.fact("chose", table.entity(choice)), others=passed)
             for choice in packet.choices
@@ -239,10 +254,14 @@ class _Story:
         table = self.table
         if packet.tag == GameTag.STEP:
             self.close()
-            if packet.value == Step.MAIN_READY and table.game.tag(GameTag.TURN) == 1:
-                self._opening()
-            elif packet.value == Step.MAIN_START_TRIGGERS:
+            if packet.value == Step.MAIN_START_TRIGGERS:
                 self._turn()
+                self.opened = True  # Some modes have no mulligan.
+        elif packet.tag == GameTag.MULLIGAN_STATE and not self.opened:
+            states = [p.tag(GameTag.MULLIGAN_STATE) for p in table.players.values()]
+            if states == [Mulligan.DONE, Mulligan.DONE]:
+                self.opened = True
+                self._opening()
         elif packet.tag == GameTag.PLAYSTATE:
             player = table.entity(packet.entity)
             if packet.value == PlayState.CONCEDED:
@@ -255,14 +274,18 @@ class _Story:
     def _opening(self) -> None:
         table = self.table
         first = bool(table.players[True].tag(GameTag.FIRST_PLAYER))
-        classes = [table.cards.class_name(table.hero(m).card_id) for m in _SIDES]
         order = "You went first" if first else "Opponent went first"
         hand = _listed(map(table.name, table.in_zone(True, Zone.HAND)))
-        text = f"{classes[0]} against {classes[1]}. {order}. Opening hand: {hand}"
-        if self.replaced:
-            text += f", after replacing {_listed(self.replaced)}"
-        # Cards that act before the first turn have rows already.
-        self.rows.insert(0, Row(text, self._details(text), heading=True))
+        text = (
+            f"{table.classes[True]} against {table.classes[False]}. {order}. "
+            f"Opening hand: {hand}"
+        )
+        # The Coin is dealt with these too, but it can't go back.
+        dealt = map(table.entity, self.dealt)
+        replaced = [table.name(card) for card in dealt if card.zone == Zone.DECK]
+        if replaced:
+            text += f", after replacing {_listed(replaced)}"
+        self.rows.append(Row(text, self._details(text), heading=True))
 
     def _turn(self) -> None:
         table = self.table
@@ -296,7 +319,7 @@ class _Story:
         if moment is None:
             return
         table = self.table
-        moment.facts = _tidy([self._named(fact) for fact in moment.facts])
+        moment.facts = _tidy([self._settled(fact) for fact in moment.facts])
         damaged = {
             fact.entity
             for fact in moment.facts
@@ -331,11 +354,14 @@ class _Story:
         text = ". ".join([_capital(text), *life])
         self.rows.append(Row(text, self._details(text, moment)))
 
-    def _named(self, fact: Fact) -> Fact:
-        """Name a card that was hidden when the fact happened, but isn't now."""
-        if fact.name != HIDDEN:
-            return fact
-        return replace(fact, name=self.table.name(self.table.entity(fact.entity)))
+    def _settled(self, fact: Fact) -> Fact:
+        """Add what the log only showed after the fact."""
+        if fact.name == HIDDEN:
+            fact = replace(fact, name=self.table.name(self._entity(fact)))
+        if fact.kind == "spent":
+            triggered = fact.entity in self.triggered
+            fact = replace(fact, kind="triggered" if triggered else "destroyed")
+        return fact
 
     def _attack(self, moment: _Moment) -> tuple[str, list[str]]:
         """Say an attack as damage dealt and taken, and drop those facts."""
@@ -352,14 +378,17 @@ class _Story:
             for fact in moment.facts
             if fact.kind == "damage" and fact.entity == attacker
         )
+        target = table.fact("damage", table.entity(defender))
+        who = _whose(table.fact("damage", moment.subject))
+        # A hero never strikes back, so a trap did any damage to the attacker.
+        face = target.is_hero and dealt
+        said = (defender,) if face else (attacker, defender)
         moment.facts = [
             fact
             for fact in moment.facts
-            if fact.kind != "damage" or fact.entity not in (attacker, defender)
+            if fact.kind != "damage" or fact.entity not in said
         ]
-        target = table.fact("damage", table.entity(defender))
-        who = _whose(table.fact("damage", moment.subject))
-        if target.is_hero and dealt:
+        if face:
             return f"{who} hit {_whose(target)} for {dealt}", []
         blows = [f"{dealt} damage dealt"] if dealt else []
         blows += [f"{taken} taken"] if taken else []
@@ -397,16 +426,19 @@ class _Story:
         if moment is not None:
             # First the card played and the cards it gave you, then the table,
             # then the other cards it touched.
+            subject, target = moment.subject, moment.target
             given = [f for f in moment.facts if f.kind in _GIVEN]
             others = [f for f in moment.facts if f.kind not in _GIVEN]
-            target = [moment.target] if moment.target is not None else []
-            lines += self._cards([moment.subject, *map(self._entity, given)])
-            involved = self._cards([*target, *map(self._entity, others)])
+            others = [self._entity(fact) for fact in others if not fact.is_hero]
+            if target is not None and target.type != CardType.HERO:
+                others.insert(0, target)
+            hero_attacks = moment.attack and subject.type == CardType.HERO
+            acting = [] if hero_attacks else [subject]
+            lines += self._cards([*acting, *map(self._entity, given)])
+            involved = self._cards(others)
             involved = [line for line in involved if line not in lines]
         for mine in _SIDES:
             player = table.players[mine]
-            left = player.tag(GameTag.RESOURCES) - player.tag(GameTag.RESOURCES_USED)
-            left += player.tag(GameTag.TEMP_RESOURCES)
             hand = table.in_zone(mine, Zone.HAND)
             deck = len(table.in_zone(mine, Zone.DECK))
             who = "You" if mine else "Opponent"
@@ -414,18 +446,18 @@ class _Story:
             lines.append("")
             lines.append(f"{who} {verb} {table.life(mine)}.")
             if table.players[mine].tag(GameTag.CURRENT_PLAYER):
-                lines.append(f"{left} of {player.tag(GameTag.RESOURCES)} mana left.")
+                full = player.tag(GameTag.RESOURCES)
+                lines.append(f"{table.mana_left(mine)} of {full} mana left.")
             weapons = table.in_zone(mine, Zone.PLAY, CardType.WEAPON)
             for weapon in weapons:
                 stats = f"{weapon.tag(GameTag.ATK)}/{weapon.health}"
                 lines.append(f"Weapon: {table.name(weapon)}, {stats}.")
             secrets = table.in_zone(mine, Zone.SECRET)
             if secrets:
-                names = _listed(
-                    table.name(card) if card.card_id else "a hidden secret"
-                    for card in secrets
-                )
-                lines.append(f"Secrets and quests: {names}.")
+                names = [table.name(card) for card in secrets if card.card_id]
+                hidden = len(secrets) - len(names)
+                names += [_count(hidden, "hidden secret")] if hidden else []
+                lines.append(f"Secrets and quests: {_listed(names)}.")
             board = table.board(mine)
             count = _count(len(board), "card") if board else "empty"
             lines.append(f"{_side(mine)} board: {count}.")
@@ -447,9 +479,18 @@ class _Story:
         cards = {
             entity.card_id: self.table.cards.describe(entity.card_id, entity.tags)
             for entity in entities
-            if entity.card_id and entity.type != CardType.HERO
+            if entity.card_id
         }
         return list(cards.values())
+
+
+def _revealed(block: packets.Block, entity: Entity) -> str:
+    """Return the card id a block reveals for a card, which it may hide again."""
+    for packet in leaves(block):
+        if isinstance(packet, (packets.FullEntity, packets.ShowEntity)):
+            if entity_id(packet.entity) == entity.id and packet.card_id:
+                return packet.card_id
+    return ""
 
 
 # Wording
@@ -496,7 +537,7 @@ def _phrases(facts: list[Fact], damaged: set[int]) -> list[str]:
             key = (fact.kind, fact.amount, fact.kind == "armor" and fact.mine)
         elif fact.kind in ("chose", "transformed", "mana"):
             key = (fact.kind, fact.entity)
-        elif fact.kind in ("died", "returned", "shield", "triggered"):
+        elif fact.kind in ("died", "destroyed", "returned", "shield", "triggered"):
             key = (fact.kind,)
         else:
             key = (fact.kind, fact.mine)
@@ -505,7 +546,7 @@ def _phrases(facts: list[Fact], damaged: set[int]) -> list[str]:
 
 
 def _phrase(group: list[Fact], damaged: set[int]) -> str:
-    first = group[0]
+    first, last = group[0], group[-1]
     you = "you" if first.mine else "opponent"
     names = _listed(fact.name for fact in group)
     match first.kind:
@@ -521,6 +562,9 @@ def _phrase(group: list[Fact], damaged: set[int]) -> str:
             return f"{_targets(group)} died"
         case "triggered":
             return f"{_targets(group)} triggered"
+        case "destroyed":
+            verb = "was" if len(group) == 1 else "were"
+            return f"{_targets(group)} {verb} destroyed"
         case "shield":
             return f"{_targets(group)} lost divine shield"
         case "returned":
@@ -529,10 +573,10 @@ def _phrase(group: list[Fact], damaged: set[int]) -> str:
             over = f" over {_listed(first.others)}" if first.others else ""
             return f"you chose {first.name}{over}"
         case "transformed":
-            return f"{_whose(first)} became {first.others[0]}"
+            return f"{_whose(first)} became {last.others[0]}"
         case "mana":
             has = "have" if first.mine else "has"
-            return f"{you} now {has} {first.amount} mana crystals"
+            return f"{you} now {has} {last.amount} mana crystals"
         case "burned":
             return f"{names} burned from {'your' if first.mine else 'enemy'} full hand"
         case "shuffled":

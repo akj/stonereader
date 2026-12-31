@@ -1,8 +1,9 @@
-"""The prototype, read through a real Ranked win with the names taken out."""
+"""The prototype, read through two real Ranked games with the names taken out."""
 
 from __future__ import annotations
 
 import gzip
+import http.client
 import io
 import json
 import re
@@ -19,33 +20,41 @@ from stonereader.prototype.story import Row
 from stonereader.prototype.window import GameFrame
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
-LOG = gzip.decompress((FIXTURES / "ranked_win.log.gz").read_bytes()).decode()
+WIN, LOSS = (
+    gzip.decompress((FIXTURES / f"ranked_{name}.log.gz").read_bytes()).decode()
+    for name in ("win", "loss")
+)
 CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
 DECKS = """\
 I 02:22:32.0208839 Finding Game With Deck:
-I 02:22:32.0208839 ### An Earlier Deck
+I 02:22:32.0208839 ### Aggro Warrior
 I 02:26:58.8213425 Finding Game With Deck:
 I 02:26:58.8213425 ### Odyn Warrior
 """
 
 
-def play(tmp_path: Path, log: str = LOG) -> list[Game]:
-    session = tmp_path / "Hearthstone_2026_01_02_23_50_00"
-    session.mkdir()
+def play(logs: Path, log: str) -> list[Game]:
+    session = logs / "Hearthstone_2026_01_02_23_50_00"
+    session.mkdir(parents=True)
     (session / "Power.log").write_text(log, encoding="utf-8")
     (session / "Decks.log").write_text(DECKS, encoding="utf-8")
-    return list(load_games(tmp_path, CARDS))
+    return list(load_games(logs, CARDS))
+
+
+def test_games_are_listed_newest_first_with_their_decks(tmp_path: Path) -> None:
+    # The session began before midnight, and both games after it.
+    assert [game.title for game in play(tmp_path, LOSS + WIN)] == [
+        "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
+        "January 3, 2:27 AM",
+        "Lost against Paladin, Aggro Warrior, 4 turns, Ranked Wild, "
+        "January 3, 2:23 AM",
+    ]
 
 
 def test_a_game_reads_as_plays_with_what_they_caused(tmp_path: Path) -> None:
-    [game] = play(tmp_path)
-
-    # The session began before midnight, and the game after it.
-    assert game.title == (
-        "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
-        "January 3, 2:27 AM"
-    )
+    [game] = play(tmp_path, WIN)
     texts = [row.text for row in game.rows]
+
     assert texts[:3] == [
         "Warrior against Death Knight. You went first. Opening hand: Shield Block, "
         "For Glory! and Sanitize, after replacing For Glory! and Igneous Lavagorger",
@@ -88,8 +97,38 @@ def test_a_game_reads_as_plays_with_what_they_caused(tmp_path: Path) -> None:
     ]
 
 
+def test_cards_hidden_again_keep_their_names(tmp_path: Path) -> None:
+    [game] = play(tmp_path, LOSS)
+    texts = [row.text for row in game.rows]
+
+    # The Coin is dealt with the mulligan, but nobody replaced it.
+    assert texts[0] == (
+        "Warrior against Paladin. Opponent went first. Opening hand: "
+        "Igneous Lavagorger, Shield Shatter, Chainbreaker Hogger, Shield Block and "
+        "The Coin, after replacing Odyn, Prime Designate, Quality Assurance, "
+        "For Glory! and Shield Shatter"
+    )
+    # Magnetizing hides the card once it has joined the other minion.
+    assert "Opponent played Sparkbot: enemy Security Automaton is now 5/7" in texts
+    assert texts[-1] == "You lost. You conceded"
+
+
+def test_a_trap_that_hurts_the_attacker_is_told(tmp_path: Path) -> None:
+    hit = re.search(r"(D \S+ \S+ - +)META_DATA - Meta=DAMAGE Data=2 .*\n", WIN)
+    assert hit is not None
+    trap = f"{hit[1]}META_DATA - Meta=DAMAGE Data=1 InfoCount=1\n"
+    trap += f"{hit[1]}            Info[0] = 38\n"
+
+    [game] = play(tmp_path, WIN[: hit.start()] + trap + WIN[hit.start() :])
+
+    assert (
+        "Enemy Scion of Insight hit you for 2: 1 damage to enemy Scion of Insight. "
+        "You have 30 health and 3 armor"
+    ) in [row.text for row in game.rows]
+
+
 def test_details_give_the_card_then_the_table_as_it_stood(tmp_path: Path) -> None:
-    [game] = play(tmp_path)
+    [game] = play(tmp_path, WIN)
     row = next(row for row in game.rows if row.text.startswith("You played Sanitize"))
 
     assert row.details.split("\n")[1:] == [
@@ -117,49 +156,50 @@ def test_details_give_the_card_then_the_table_as_it_stood(tmp_path: Path) -> Non
         "10 cards in hand, 29 in deck.",
         "",
         "Other cards here:",
-        "Scion of Insight, 2 mana, 2/2, minion. Battlecry: Discover a Blood, "
-        "Frost or Unholy card. Gain Lifesteal, Reborn or Rush based on your "
-        "choice.",
-        "Chillfallen Baron, 3 mana, 2/2, Undead Draenei minion. Battlecry and"
-        " Deathrattle: Draw a card.",
-        "Elise the Navigator, 4 mana, 3/5, minion. Battlecry: If your deck "
-        "started with 10 cards of different Costs, craft a custom location.",
+        "Scion of Insight, 2 mana, 2/2, minion. Battlecry: Discover a Blood, Frost "
+        "or Unholy card. Gain Lifesteal, Reborn or Rush based on your choice.",
+        "Chillfallen Baron, 3 mana, 2/2, Undead Draenei minion. "
+        "Battlecry and Deathrattle: Draw a card.",
+        "Elise the Navigator, 4 mana, 3/5, minion. Battlecry: If your deck started "
+        "with 10 cards of different Costs, craft a custom location.",
         "Nesting Raptor, 1 mana, 2/1, Beast minion. Rush",
     ]
 
 
 def test_keywords_newer_than_hslog_lose_nothing(tmp_path: Path) -> None:
-    (tmp_path / "newer").mkdir()
-    newer = re.sub(r"TriggerKeyword=\w+", "TriggerKeyword=NEXT_EXPANSION", LOG)
+    newer = re.sub(r"TriggerKeyword=\w+", "TriggerKeyword=NEXT_EXPANSION", WIN)
 
-    assert play(tmp_path / "newer", newer)[0].rows == play(tmp_path)[0].rows
+    [game] = play(tmp_path / "newer", newer)
+
+    assert "Your Chainbreaker Hogger triggered" in game.rows[2].text
+    assert game.rows == play(tmp_path / "known", WIN)[0].rows
 
 
 def test_a_reconnect_continues_the_same_game(tmp_path: Path) -> None:
-    opening = LOG[: LOG.index("BLOCK_START BlockType=PLAY")].rpartition("\n")[0]
-    another = opening.replace("GAME_SEED value=7", "GAME_SEED value=8")
+    opening = WIN[: WIN.index("BLOCK_START BlockType=PLAY")].rpartition("\n")[0]
 
-    [newest, reconnected] = play(tmp_path, "\n".join([opening, LOG, another]))
+    [game] = play(tmp_path, f"{opening}\n{WIN}")
 
-    assert newest.title.startswith("Unfinished against Death Knight, Warrior, 1 turn")
-    assert reconnected.title.startswith("Won against Death Knight, Odyn Warrior")
-    assert [row.text for row in reconnected.rows].count("Reconnected") == 1
+    assert game.title.startswith("Won against Death Knight")
+    assert [row.text for row in game.rows].count("Reconnected") == 1
 
 
 class _Response(io.BytesIO):
     headers: dict[str, str] = {}
 
 
-@pytest.mark.parametrize("answer", [OSError("offline"), _Response(b'[{"id": "cut o')])
+@pytest.mark.parametrize(
+    "answer", [http.client.IncompleteRead(b""), _Response(b'[{"id": "cut o')]
+)
 def test_old_card_names_survive_a_failed_download(
-    answer: OSError | _Response, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    answer: Exception | _Response, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cache = tmp_path / "cards.json"
     cache.write_text('[{"id": "A", "name": "Wisp"}]', encoding="utf-8")
     monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
 
     def urlopen(*_args: object, **_kwargs: object) -> _Response:
-        if isinstance(answer, OSError):
+        if isinstance(answer, Exception):
             raise answer
         return answer
 

@@ -21,6 +21,7 @@ FactKind = Literal[
     "burned",
     "chose",
     "damage",
+    "destroyed",
     "died",
     "discarded",
     "drew",
@@ -35,6 +36,7 @@ FactKind = Literal[
     "secret",
     "shield",
     "shuffled",
+    "spent",
     "stole",
     "summoned",
     "transformed",
@@ -106,13 +108,16 @@ def entity_id(entity: Any) -> int:
     return getattr(entity, "entity_id", None) or 0
 
 
+def walk(packet: Any) -> Iterator[Any]:
+    """Yield a packet and everything inside it, in order."""
+    yield packet
+    for child in getattr(packet, "packets", ()):
+        yield from walk(child)
+
+
 def leaves(packet: Any) -> Iterator[Any]:
     """Yield the packets inside a block in order, without the blocks."""
-    for child in packet.packets:
-        if hasattr(child, "packets"):
-            yield from leaves(child)
-        else:
-            yield child
+    return (inside for inside in walk(packet) if not hasattr(inside, "packets"))
 
 
 class Table:
@@ -124,6 +129,8 @@ class Table:
         self.entities: dict[int, Entity] = {}
         self.game = Entity(0)
         self.players: dict[bool, Entity] = {True: Entity(0), False: Entity(0)}
+        # The classes each side began as. Playing a hero card can change it.
+        self.classes = {True: "unknown class", False: "unknown class"}
 
     # Reading the table
 
@@ -157,6 +164,13 @@ class Table:
     def is_secret(self, entity: Entity) -> bool:
         """Return whether a card is a secret. Quests share their zone."""
         return not entity.card_id or bool(entity.tag(GameTag.SECRET))
+
+    def mana_left(self, mine: bool) -> int:
+        player = self.players[mine]
+        spent = player.tag(GameTag.RESOURCES_USED) + player.tag(GameTag.OVERLOAD_LOCKED)
+        return (
+            player.tag(GameTag.RESOURCES) + player.tag(GameTag.TEMP_RESOURCES) - spent
+        )
 
     def life(self, mine: bool) -> str:
         """Return a hero's health, such as "14 health and 5 armor"."""
@@ -266,6 +280,9 @@ class Table:
             kind = _move(was.zone, entity.zone, entity.type)
             if kind is not None:
                 facts.append(self.fact(kind, entity))
+            if kind == "hero" and self.classes[self.mine(entity)] == "unknown class":
+                name = self.cards.class_name(entity.card_id)
+                self.classes[self.mine(entity)] = name
         if entity.zone != Zone.PLAY or was.zone != Zone.PLAY:
             return facts
         gained = entity.tag(GameTag.ARMOR) - was.tag(GameTag.ARMOR)
@@ -298,7 +315,7 @@ def _move(old: int, new: int, card_type: int) -> FactKind | None:
     if new == Zone.SECRET and card_type != CardType.ENCHANTMENT:
         return "secret"
     if old == Zone.SECRET and new == Zone.GRAVEYARD:
-        return "triggered" if card_type == CardType.SPELL else None
+        return "spent" if card_type == CardType.SPELL else None
     if new == Zone.PLAY:
         if on_board:
             return "summoned"

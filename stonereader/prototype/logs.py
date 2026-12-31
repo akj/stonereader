@@ -22,10 +22,14 @@ logger = logging.getLogger(__name__)
 
 _SESSION = "Hearthstone_%Y_%m_%d_%H_%M_%S"
 _GAME_STARTS = re.compile(
-    rb"^D (\S+) GameState\.DebugPrintPower\(\) - +CREATE_GAME", re.MULTILINE
+    rb"^D (\d\d:\d\d:\d\d\.\d+) GameState\.DebugPrintPower\(\) - +CREATE_GAME",
+    re.MULTILINE,
 )
 _SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
-_QUEUED = re.compile(r"^I (\S+) Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$", re.M)
+_QUEUED = re.compile(
+    r"^I (\d\d:\d\d:\d\d\.\d+) Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)

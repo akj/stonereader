@@ -12,6 +12,19 @@
 "type": "SPELL"
 },
 {
+"attack": 1,
+"cardClass": "PALADIN",
+"collectible": true,
+"cost": 1,
+"health": 1,
+"id": "BAR_873",
+"name": "Knight of Anointment",
+"rarity": "COMMON",
+"set": "THE_BARRENS",
+"text": "<b>Battlecry:</b> Draw a\nHoly spell.",
+"type": "MINION"
+},
+{
 "attack": 2,
 "cardClass": "DEATHKNIGHT",
 "collectible": true,
@@ -23,6 +36,56 @@
 "set": "BE",
 "text": "[x]<b>Battlecry:</b> <b>Discover</b> a Blood,\nFrost or Unholy card. Gain\n<b>Lifesteal</b>, <b>Reborn</b> or <b>Rush</b>\nbased on your choice.",
 "type": "MINION"
+},
+{
+"attack": 2,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 3,
+"health": 5,
+"id": "BOT_021",
+"name": "Bronze Gatekeeper",
+"race": "MECHANICAL",
+"races": [
+"MECHANICAL"
+],
+"rarity": "COMMON",
+"set": "BOOMSDAY",
+"text": "<b>Magnetic</b>\n<b>Taunt</b>",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "BOT_021e",
+"name": "Bronze Gatekeeper",
+"set": "BOOMSDAY",
+"text": "<b>Taunt</b>.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 1,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 2,
+"health": 2,
+"id": "BOT_907",
+"name": "Galvanizer",
+"race": "MECHANICAL",
+"races": [
+"MECHANICAL"
+],
+"rarity": "RARE",
+"set": "BOOMSDAY",
+"text": "[x]<b>Battlecry:</b> Reduce the\nCost of Mechs in your\nhand by (1).",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "BOT_907e",
+"name": "Galvanized",
+"set": "BOOMSDAY",
+"text": "Costs (1) less.",
+"type": "ENCHANTMENT"
 },
 {
 "attack": 3,
@@ -93,6 +156,29 @@
 "set": "LEGACY",
 "text": "<b>Hero Power</b>\nGain $d2 Armor.",
 "type": "HERO_POWER"
+},
+{
+"attack": 5,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 4,
+"durability": 0,
+"health": 1,
+"id": "DED_527",
+"isMiniSet": true,
+"name": "Blacksmithing Hammer",
+"rarity": "RARE",
+"set": "STORMWIND",
+"text": "[x]<b>Tradeable</b>\nAfter you <b>Trade</b> this,\n gain +2 Durability.",
+"type": "WEAPON"
+},
+{
+"cardClass": "WARRIOR",
+"id": "DED_527e",
+"name": "Blacksmithing",
+"set": "STORMWIND",
+"text": "+2 Durability.",
+"type": "ENCHANTMENT"
 },
 {
 "cardClass": "WARRIOR",
@@ -185,6 +271,15 @@
 "type": "MINION"
 },
 {
+"cardClass": "NEUTRAL",
+"cost": 0,
+"id": "ETC_COIN1",
+"name": "The Coin",
+"set": "BATTLE_OF_THE_BANDS",
+"text": "Gain 1 Mana Crystal this turn only.",
+"type": "SPELL"
+},
+{
 "attack": 10,
 "cardClass": "NEUTRAL",
 "collectible": true,
@@ -208,6 +303,27 @@
 "rarity": "FREE",
 "set": "HERO_SKINS",
 "type": "HERO"
+},
+{
+"cardClass": "PALADIN",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 76220,
+"id": "HERO_04l",
+"name": "Yrel",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"cardClass": "PALADIN",
+"cost": 2,
+"id": "HERO_04lbp",
+"name": "Reinforce",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"text": "<b>Hero Power</b>\nSummon a {0} Silver Hand Recruit.",
+"type": "HERO_POWER"
 },
 {
 "attack": 1,
@@ -282,6 +398,33 @@
 "set": "ESCAPEFROM_VIOLET_HOLD",
 "text": "[x]<b>Taunt</b>\n<b>Start of Game:</b> Duplicate\nall other <b>Legendary</b> cards\nin your deck.",
 "type": "MINION"
+},
+{
+"attack": 5,
+"cardClass": "PALADIN",
+"collectible": true,
+"cost": 5,
+"elite": true,
+"health": 6,
+"id": "JAIL_397",
+"name": "Commander Beatrix",
+"rarity": "LEGENDARY",
+"set": "ESCAPEFROM_VIOLET_HOLD",
+"text": "[x]<b>Taunt</b>\nWhile building your deck,\npick a 2-Cost minion. Ten\n copies join your deck!",
+"type": "MINION"
+},
+{
+"cardClass": "PALADIN",
+"collectible": true,
+"cost": 4,
+"countAsCopyOfDbfId": 96917,
+"id": "LEG_TTN_908",
+"name": "Crusader Aura",
+"rarity": "EPIC",
+"set": "LEGACY",
+"spellSchool": "HOLY",
+"text": "Whenever a friendly minion attacks, give it +2/+1. Lasts 3 turns.",
+"type": "SPELL"
 },
 {
 "attack": 3,
@@ -463,6 +606,23 @@
 "type": "MINION"
 },
 {
+"attack": 1,
+"cardClass": "PALADIN",
+"collectible": true,
+"cost": 2,
+"health": 2,
+"id": "TLC_438",
+"name": "Violet Treasuregill",
+"race": "MURLOC",
+"races": [
+"MURLOC"
+],
+"rarity": "RARE",
+"set": "THE_LOST_CITY",
+"text": "[x]<b>Battlecry:</b> Cast a random\nspell from your deck that\ncosts (2) or less <i>(targets\nthis if possible)</i>.",
+"type": "MINION"
+},
+{
 "cardClass": "WARRIOR",
 "collectible": true,
 "cost": 2,
@@ -520,6 +680,17 @@
 "type": "SPELL"
 },
 {
+"cardClass": "PALADIN",
+"collectible": true,
+"cost": 2,
+"id": "TSC_079",
+"name": "Radar Detector",
+"rarity": "EPIC",
+"set": "THE_SUNKEN_CITY",
+"text": "[x]Scan the bottom 5 cards\nof your deck. Draw any\nMechs found this way,\nthen shuffle your deck.",
+"type": "SPELL"
+},
+{
 "attack": 1,
 "cardClass": "NEUTRAL",
 "collectible": true,
@@ -536,6 +707,65 @@
 "rarity": "LEGENDARY",
 "set": "THE_SUNKEN_CITY",
 "text": "[x]<b>Battlecry:</b> Swap your\nhand with the bottom of\nyour deck.",
+"type": "MINION"
+},
+{
+"attack": 1,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 2,
+"health": 3,
+"id": "TSC_928",
+"name": "Security Automaton",
+"race": "MECHANICAL",
+"races": [
+"MECHANICAL"
+],
+"rarity": "COMMON",
+"set": "THE_SUNKEN_CITY",
+"text": "After you summon a Mech, gain +1/+1.",
+"type": "MINION"
+},
+{
+"cardClass": "PALADIN",
+"id": "TSC_928e",
+"name": "Overclocked",
+"set": "THE_SUNKEN_CITY",
+"text": "+1/+1.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 3,
+"id": "TSC_940",
+"name": "From the Depths",
+"rarity": "RARE",
+"set": "THE_SUNKEN_CITY",
+"text": "[x]Reduce the Cost of the\nbottom five cards in your\n deck by (3), then <b>Dredge</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"id": "TTN_719e4",
+"name": "Sparkbot",
+"set": "TITANS",
+"text": "<b>Poisonous</b>",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 1,
+"cardClass": "NEUTRAL",
+"cost": 1,
+"health": 1,
+"id": "TTN_719t4",
+"name": "Sparkbot",
+"race": "MECHANICAL",
+"races": [
+"MECHANICAL"
+],
+"set": "TITANS",
+"text": "<b>Magnetic</b>\n<b>Poisonous</b>",
 "type": "MINION"
 },
 {
@@ -565,6 +795,31 @@
 "name": "The Best Offense...",
 "set": "TITANS",
 "text": "Increased Attack this turn.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 1,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 1,
+"health": 2,
+"id": "TTN_860",
+"name": "Drone Deconstructor",
+"race": "MECHANICAL",
+"races": [
+"MECHANICAL"
+],
+"rarity": "COMMON",
+"set": "TITANS",
+"text": "[x]<b>Battlecry:</b> Get a 1/1\n<b>Magnetic</b> Sparkbot with a\nrandom <b>Bonus Effect</b>.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "TTN_908e2",
+"name": "To Battle!",
+"set": "TITANS",
+"text": "+2/+1",
 "type": "ENCHANTMENT"
 },
 {

@@ -17,7 +17,7 @@ from stonereader.prototype.table import Table
 
 logger = logging.getLogger(__name__)
 
-_MODES = {
+_MODES: dict[int, str] = {
     GameType.GT_VS_AI: "Practice",
     GameType.GT_VS_FRIEND: "Friendly",
     GameType.GT_ARENA: "Arena",
@@ -26,13 +26,14 @@ _MODES = {
     GameType.GT_CASUAL: "Casual",
     GameType.GT_TAVERNBRAWL: "Tavern Brawl",
 }
-_FORMATS = {
+_BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
+_FORMATS: dict[int, str] = {
     FormatType.FT_WILD: "Wild",
     FormatType.FT_STANDARD: "Standard",
     FormatType.FT_CLASSIC: "Classic",
     FormatType.FT_TWIST: "Twist",
 }
-_RESULTS = {
+_RESULTS: dict[int, str] = {
     PlayState.WON: "Won",
     PlayState.LOST: "Lost",
     PlayState.TIED: "Tied",
@@ -53,8 +54,8 @@ def load_games(logs_dir: Path, cards: Cards) -> Iterator[Game]:
         try:
             for log in games(session):
                 yield _read_or_explain(log, cards)
-        except (OSError, ValueError) as exc:
-            logger.warning("could not read %s: %s", session, exc)
+        except Exception:  # One broken session must not hide the others.
+            logger.exception("could not read %s", session)
 
 
 def _read_or_explain(log: GameLog, cards: Cards) -> Game:
@@ -70,20 +71,21 @@ def _read_or_explain(log: GameLog, cards: Cards) -> Game:
 def read_game(log: GameLog, cards: Cards) -> Game:
     """Tell one game, whatever its mode."""
     when = _when(log)
-    if "BATTLEGROUNDS" in GameType(log.game_type).name:
+    if log.game_type in _BATTLEGROUNDS:
         text = "Battlegrounds replays aren't readable yet."
         return Game(f"Battlegrounds, {when}", [Row(text, text)])
-    table = Table(cards, FriendlyPlayerExporter(log.trees[0]).export() or 1)
+    # A game that reconnects early may not show whose hand is whose at first.
+    found = (FriendlyPlayerExporter(tree).export() for tree in log.trees)
+    table = Table(cards, next(filter(None, found), 1))
     rows = tell(log.trees, table)
-    result = _RESULTS.get(PlayState(table.players[True].tag(GameTag.PLAYSTATE)))
-    opponent = cards.class_name(table.hero(False).card_id)
+    result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
     turns = table.players[True].tag(GameTag.TURN)
-    mode = _MODES.get(GameType(log.game_type), "Other mode")
+    mode = _MODES.get(log.game_type, "Other mode")
     if log.game_type in (GameType.GT_RANKED, GameType.GT_CASUAL):
-        mode = f"{mode} {_FORMATS.get(FormatType(log.format_type), '')}".strip()
+        mode = f"{mode} {_FORMATS.get(log.format_type, '')}".strip()
     parts = [
-        f"{result or 'Unfinished'} against {opponent}",
-        log.deck or cards.class_name(table.hero(True).card_id),
+        f"{result} against {table.classes[False]}",
+        log.deck or table.classes[True],
         f"{turns} turn{'s' * (turns != 1)}",
         mode,
         when,

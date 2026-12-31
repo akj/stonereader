@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import logging
+import threading
 import time
 import urllib.request
 from collections.abc import Mapping
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 CARDS_URL = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json"
 CACHE_PATH = Path.home() / ".stonereader" / "cards.json"
 _MAX_AGE_SECONDS = 24 * 60 * 60
+# Reading the logs again before the first download ends must not start another.
+_CACHE_LOCK = threading.Lock()
 _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
 
 
@@ -66,15 +69,16 @@ def load_cards(path: Path = CACHE_PATH) -> Cards:
     A failed download falls back to the cache, however old. With no cache
     either, every card reads as unknown, and the games still open.
     """
-    try:
-        fresh = time.time() - path.stat().st_mtime < _MAX_AGE_SECONDS
-    except OSError:
-        fresh = False
-    if not fresh:
+    with _CACHE_LOCK:
         try:
-            _download(path)
-        except (OSError, ValueError) as exc:
-            logger.warning("could not download card data: %s", exc)
+            fresh = time.time() - path.stat().st_mtime < _MAX_AGE_SECONDS
+        except OSError:
+            fresh = False
+        if not fresh:
+            try:
+                _download(path)
+            except Exception as exc:  # A dropped connection has many names.
+                logger.warning("could not download card data: %s", exc)
     try:
         return Cards(json.loads(path.read_bytes()))
     except (OSError, ValueError) as exc:
