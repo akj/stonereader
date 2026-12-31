@@ -99,7 +99,7 @@ def read_game(log: GameLog, cards: Cards) -> Game:
         text = "Battlegrounds Duos replays aren't readable yet."
         return Game(f"Battlegrounds Duos, {when}", [Row(text, text)])
     if not log.trees:
-        raise ValueError("its log is damaged")
+        raise ValueError("its log can't be read")
     table = Table(cards, _me(log))
     if log.game_type in _BATTLEGROUNDS:
         rows = battlegrounds.tell(log.trees, table)

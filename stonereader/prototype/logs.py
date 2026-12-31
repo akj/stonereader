@@ -62,13 +62,12 @@ class _Stretch:
     log: bytes
 
 
-def sessions(folder: Path, log: str = "Power.log") -> list[Path]:
-    """Return the session folders that recorded a game, newest first."""
+def sessions(folder: Path) -> list[Path]:
+    """Return the session folders, newest first. Not all of them have a game."""
     try:
         found = [each for each in folder.iterdir() if _began(each)]
     except FileNotFoundError:  # Nothing has been saved yet.
         return []
-    found = [session for session in found if (session / log).exists()]
     return sorted(found, key=lambda session: session.name, reverse=True)
 
 
@@ -92,7 +91,7 @@ def save(log: Path, copy: Path) -> None:
                     if log.name != "Power.log" or b"GameState." in line[:40]
                 ]
             )
-    except FileNotFoundError:  # Not every session logs decks.
+    except FileNotFoundError:  # Not every session has both logs.
         return
     saved = damaged = b""
     try:
@@ -113,8 +112,7 @@ def save(log: Path, copy: Path) -> None:
 
 def games(saved_dir: Path) -> Iterator[GameLog]:
     """Yield every saved game, newest first."""
-    saved = sessions(saved_dir, "Power.log.gz")
-    stretches = chain.from_iterable(map(_stretches, saved))
+    stretches = chain.from_iterable(map(_stretches, sessions(saved_dir)))
     # A reconnect starts the same game again, which its seed gives away. If
     # Hearthstone had to restart, it does so in the next session.
     for _, again in groupby(stretches, key=lambda stretch: stretch.seed):
@@ -126,6 +124,8 @@ def _stretches(session: Path) -> Iterator[_Stretch]:
     began = datetime.strptime(session.name, _SESSION)
     try:
         log = _unpack(session / "Power.log.gz")
+    except FileNotFoundError:  # You logged in without playing a game.
+        return
     except (OSError, *_DAMAGED):
         # A game without a log is listed as unreadable, which says what's gone.
         logger.exception("could not read %s", session)
