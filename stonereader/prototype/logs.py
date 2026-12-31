@@ -64,7 +64,7 @@ class _Stretch:
 def sessions(folder: Path, log: str = "Power.log") -> list[Path]:
     """Return the session folders that recorded a game, newest first."""
     return sorted(
-        (path.parent for path in folder.glob(f"Hearthstone_[0-9]*/{log}")),
+        (path.parent for path in folder.glob(f"Hearthstone_????_??_??_??_??_??/{log}")),
         key=lambda session: session.name,
         reverse=True,
     )

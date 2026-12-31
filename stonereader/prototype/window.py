@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 import wx
 
 from stonereader.prototype.games import Game
+from stonereader.prototype.story import Row
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,6 @@ class GamesFrame(wx.Frame):
         wx.CallAfter(lambda: self and self.list.SetFocus())
 
     def _work(self, loading: int) -> None:
-        problem = "No games found. Hearthstone hasn't kept a log of any"
         # Loading saves games too, which two loads mustn't do at once.
         with self._one_load:
             try:
@@ -108,8 +108,9 @@ class GamesFrame(wx.Frame):
                     wx.CallAfter(self._add, loading, game)
             except Exception as exc:
                 logger.exception("could not load games")
-                problem = f"Could not load games: {exc}"
-        wx.CallAfter(self._finish, loading, problem)
+                text = f"Could not load every game: {exc}"
+                wx.CallAfter(self._add, loading, Game(text, [Row(text, text)]))
+        wx.CallAfter(self._finish, loading)
 
     def _add(self, loading: int, game: Game) -> None:
         # A game from before a refresh can still be on its way here.
@@ -122,10 +123,10 @@ class GamesFrame(wx.Frame):
         else:
             self.list.Append(game.title)
 
-    def _finish(self, loading: int, problem: str) -> None:
+    def _finish(self, loading: int) -> None:
         if self and loading == self._loading and not self._games:
             self._waiting = False
-            self._say(problem)
+            self._say("No games found. Hearthstone hasn't kept a log of any")
 
     def _say(self, only_row: str) -> None:
         self.list.Set([only_row])

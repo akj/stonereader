@@ -27,7 +27,7 @@ _GENERIC_ALL = 0x10000000
 _CREATE_UNICODE_ENVIRONMENT = 0x400
 _EVENT_OBJECT_FOCUS = 0x8005
 _WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP = 0x10, 0x100, 0x101
-_LB_GETTEXT, _LB_GETTEXTLEN, _LB_ERR = 0x189, 0x18A, -1
+_LB_GETTEXT, _LB_GETTEXTLEN = 0x189, 0x18A
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
 
 _WinEvent = ctypes.WINFUNCTYPE(
@@ -209,15 +209,16 @@ def _start(desktop: str, args: list[str], env: dict[str, str]) -> _ProcessInfo:
 
 def _text(window: wintypes.HWND, child: int) -> str:
     """Return a list's item, or what any other window says it is."""
-    if child > 0:
+    text = ctypes.create_unicode_buffer(1000)
+    _user32.GetClassNameW(window, text, len(text))
+    if child > 0 and text.value == "ListBox":
         length = _user32.SendMessageW(window, _LB_GETTEXTLEN, child - 1, None)
-        if length != _LB_ERR:
-            item = ctypes.create_unicode_buffer(length + 1)
-            _user32.SendMessageW(window, _LB_GETTEXT, child - 1, item)
-            return item.value
-    title = ctypes.create_unicode_buffer(1000)
-    _user32.GetWindowTextW(window, title, len(title))
-    return title.value
+        # The row can change before it's copied, and nothing limits the copy.
+        text = ctypes.create_unicode_buffer(max(length, 0) + 10_000)
+        _user32.SendMessageW(window, _LB_GETTEXT, child - 1, text)
+    else:
+        _user32.GetWindowTextW(window, text, len(text))
+    return text.value
 
 
 def _thread_of(window: wintypes.HWND) -> int:

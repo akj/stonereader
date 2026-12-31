@@ -112,7 +112,11 @@ def _cached(path: Path) -> list[dict[str, Any]]:
     try:
         cards = json.loads(path.read_bytes())
         # Keep whatever is still a card, if the file was ever damaged.
-        return [card for card in cards if isinstance(card, dict) and "id" in card]
+        return [
+            card
+            for card in cards
+            if isinstance(card, dict) and isinstance(card.get("id"), str)
+        ]
     except (FileNotFoundError, TypeError, ValueError):
         return []
 
