@@ -27,6 +27,7 @@ class GamesFrame(wx.Frame):
         self._load = load
         self._games: list[Game] = []
         self._loading = 0
+        self._waiting = False
         panel = wx.Panel(self)
         label = wx.StaticText(panel, label="&Games")
         self.list = wx.ListBox(panel, style=wx.LB_SINGLE)
@@ -51,6 +52,9 @@ class GamesFrame(wx.Frame):
 
     def refresh(self) -> None:
         """Read the logs again in the background, listing games as they come."""
+        if self._waiting:
+            return  # The first game isn't here yet, so nothing is out of date.
+        self._waiting = True
         self._games = []
         self._loading += 1
         self._say("Loading games")
@@ -84,6 +88,7 @@ class GamesFrame(wx.Frame):
         # A game from before a refresh can still be on its way here.
         if not self or loading != self._loading:
             return
+        self._waiting = False
         self._games.append(game)
         if len(self._games) == 1:
             self._say(game.title)
@@ -92,6 +97,7 @@ class GamesFrame(wx.Frame):
 
     def _finish(self, loading: int, problem: str) -> None:
         if self and loading == self._loading and not self._games:
+            self._waiting = False
             self._say(problem)
 
     def _say(self, only_row: str) -> None:

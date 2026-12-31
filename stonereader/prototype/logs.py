@@ -21,13 +21,14 @@ from hslog.exceptions import NoSuchEnum
 logger = logging.getLogger(__name__)
 
 _SESSION = "Hearthstone_%Y_%m_%d_%H_%M_%S"
+_TIME = r"((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d+)"
 _GAME_STARTS = re.compile(
-    rb"^D (\d\d:\d\d:\d\d\.\d+) GameState\.DebugPrintPower\(\) - +CREATE_GAME",
+    rf"^D {_TIME} GameState\.DebugPrintPower\(\) - +CREATE_GAME".encode(),
     re.MULTILINE,
 )
 _SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
 _QUEUED = re.compile(
-    r"^I (\d\d:\d\d:\d\d\.\d+) Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$",
+    rf"^I {_TIME} Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$",
     re.MULTILINE,
 )
 
@@ -66,15 +67,16 @@ def games(session: Path) -> Iterator[GameLog]:
     """Yield a session's games, newest first."""
     began = datetime.strptime(session.name, _SESSION)
     log = (session / "Power.log").read_bytes()
-    starts = [(match.start(), match[1]) for match in _GAME_STARTS.finditer(log)]
-    ends = [start for start, _ in starts[1:]] + [len(log)]
+    found = list(_GAME_STARTS.finditer(log))
+    starts = [match.start() for match in found]
+    times = _dated(began, [match[1].decode() for match in found])
     # A reconnect starts the same game again, which its seed gives away.
     spans: list[list[_Span]] = []
-    for (start, stamp), end in zip(starts, ends, strict=True):
+    for start, end, at in zip(starts, [*starts[1:], len(log)], times, strict=True):
         seed = _seed(log, start)
         if not spans or spans[-1][0].seed != seed:
             spans.append([])
-        spans[-1].append(_Span(start, end, _moment(began, stamp.decode()), seed))
+        spans[-1].append(_Span(start, end, at, seed))
     queued = _queued_decks(session, began)
     for number in reversed(range(len(spans))):
         previous = spans[number - 1][-1].at if number else began
@@ -126,13 +128,20 @@ def _queued_decks(session: Path, began: datetime) -> list[tuple[datetime, str]]:
         text = (session / "Decks.log").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
-    return [(_moment(began, stamp), name) for stamp, name in _QUEUED.findall(text)]
+    found = _QUEUED.findall(text)
+    times = _dated(began, [stamp for stamp, _ in found])
+    return [(at, name) for at, (_, name) in zip(times, found, strict=True)]
 
 
-def _moment(began: datetime, stamp: str) -> datetime:
-    """Date a log time. Logs have no date, and a session can pass midnight."""
-    at = datetime.combine(began, time.fromisoformat(stamp[:15]))
-    return at if at >= began.replace(microsecond=0) else at + timedelta(days=1)
+def _dated(began: datetime, stamps: list[str]) -> list[datetime]:
+    """Date a log's times, which have no date. Midnight sets the clock back."""
+    dated = []
+    last = began
+    for stamp in stamps:
+        at = datetime.combine(last, time.fromisoformat(stamp[:15]))
+        last = at if at >= last else at + timedelta(days=1)
+        dated.append(last)
+    return dated
 
 
 def _seed(log: bytes, start: int) -> bytes:

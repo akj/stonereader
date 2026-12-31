@@ -101,11 +101,6 @@ class _Story:
 
     def read(self, packet: Any) -> None:
         """Read one packet from the top of the log's cause-and-effect tree."""
-        self.triggered |= {
-            entity_id(inside.entity)
-            for inside in walk(packet)
-            if isinstance(inside, packets.Block) and inside.type == BlockType.TRIGGER
-        }
         if not isinstance(packet, packets.Block):
             self._during(self._facts([packet]))
         elif packet.type in (BlockType.PLAY, BlockType.ATTACK, BlockType.DECK_ACTION):
@@ -117,8 +112,15 @@ class _Story:
             if self.moment is None and facts:
                 self.moment = _Moment(self.table.game, "", before)
             self._during(facts)
+        elif packet.type == BlockType.GAME_RESET:
+            self._rewound(packet)
         else:
             self._trigger(packet)
+        self.triggered |= {
+            entity_id(inside.entity)
+            for inside in walk(packet)
+            if isinstance(inside, packets.Block) and inside.type == BlockType.TRIGGER
+        }
 
     def _before(self) -> _Before:
         table = self.table
@@ -129,14 +131,26 @@ class _Story:
         if self.moment is not None:
             self.moment.facts += facts
 
-    def _play(self, block: packets.Block) -> _Moment:
+    def _act(self, block: packets.Block) -> tuple[Entity, _Before, list[Fact]]:
+        """Read a block a card acts in, and return that card as it was revealed.
+
+        A card can name itself in its own block, then hide or change sides
+        before the block ends.
+        """
         table = self.table
         entity = table.entity(block.entity)
-        came_from = entity.zone
         card_id = entity.card_id or _revealed(block, entity)
+        owner = entity.tag(GameTag.CONTROLLER)
         before = self._before()
         facts = self._facts(leaves(block))
-        subject = replace(entity, card_id=card_id, tags=dict(entity.tags))
+        tags = {**entity.tags}
+        tags[GameTag.CONTROLLER] = owner or entity.tag(GameTag.CONTROLLER)
+        return replace(entity, card_id=card_id, tags=tags), before, facts
+
+    def _play(self, block: packets.Block) -> _Moment:
+        table = self.table
+        came_from = table.entity(block.entity).zone
+        subject, before, facts = self._act(block)
         name = table.name(subject)
         who = "You" if table.mine(subject) else "Opponent"
         target = table.entity(block.target) if entity_id(block.target) else None
@@ -172,34 +186,29 @@ class _Story:
 
     def _trigger(self, block: packets.Block) -> None:
         table = self.table
-        subject = table.entity(block.entity)
         in_action = table.game.tag(GameTag.STEP) == Step.MAIN_ACTION
         # A deathrattle belongs to whatever killed the minion.
         follows = in_action or block.trigger_keyword == GameTag.DEATHRATTLE
         if self.moment is not None and follows:
             self._during(self._facts(leaves(block)))
             return
-        fades = subject.type == CardType.ENCHANTMENT
-        if not (fades and self.moment and self.moment.subject.type == subject.type):
-            self.close()
-        before = self._before()
-        name = table.name(subject)
-        facts = self._facts(leaves(block))
-        if self.moment is not None:
+        fades = table.entity(block.entity).type == CardType.ENCHANTMENT
+        if self.moment and fades and self.moment.subject.type == CardType.ENCHANTMENT:
             # Buffs that run out together are one row.
-            self._during(facts)
+            self._during(self._facts(leaves(block)))
             return
-        if name == HIDDEN:
-            name = table.name(subject)
+        self.close()
+        subject, before, facts = self._act(block)
+        name = table.name(subject)
         if subject.type == CardType.PLAYER:
             # Every turn draws a card. Only a card we can see is news. The
             # mulligan deals from here too, and has its own row.
             unseen = all(fact.kind == "drew" and fact.name == HIDDEN for fact in facts)
             if table.game.tag(GameTag.STEP) != Step.BEGIN_MULLIGAN and not unseen:
-                self.moment = _Moment(subject, "", before, facts)
-        elif name == HIDDEN and not self.opened:
-            pass  # A card nobody has seen, acting before the mulligan is over.
-        elif subject.id != table.game.id:
+                head = "Fatigue" if block.type == BlockType.FATIGUE else ""
+                self.moment = _Moment(subject, head, before, facts)
+        elif subject.id != table.game.id and self.opened:
+            # Cards that act before the mulligan ends act again after it.
             card = _capital(_owned(name, table.mine(subject)))
             head = "" if fades and not facts else f"{card} triggered"
             shown = any(
@@ -216,6 +225,14 @@ class _Story:
                 is_trigger=True,
                 worth_saying=shown and known,
             )
+
+    def _rewound(self, block: packets.Block) -> None:
+        """Tell a Rewind, which puts the table back as it was before a play."""
+        self.close()
+        subject, before, _ = self._act(block)
+        who = "You" if self.table.mine(subject) else "Opponent"
+        text = f"{who} rewound {self.table.name(subject)}, undoing it"
+        self.rows.append(Row(text, self._details(text, _Moment(subject, "", before))))
 
     def _facts(self, inside: Iterable[Any]) -> list[Fact]:
         facts: list[Fact] = []
@@ -293,7 +310,7 @@ class _Story:
         player = table.players[mine]
         text = (
             f"{'Your' if mine else "Opponent's"} turn {player.tag(GameTag.TURN)}, "
-            f"{player.tag(GameTag.RESOURCES)} mana. "
+            f"{table.mana_left(mine)} mana. "
             f"You have {table.life(True)}, opponent has {table.life(False)}"
         )
         self.rows.append(Row(text, self._details(text), heading=True))
@@ -320,6 +337,7 @@ class _Story:
             return
         table = self.table
         moment.facts = _tidy([self._settled(fact) for fact in moment.facts])
+        self.triggered.clear()
         damaged = {
             fact.entity
             for fact in moment.facts
@@ -343,15 +361,15 @@ class _Story:
             if target.entity not in hit and target.name != HIDDEN:
                 head += f" on {_whose(target)}"
         effects += _phrases(moment.facts, damaged) + self._buffs(moment)
-        if not effects and not moment.worth_saying:
-            return
         life = [
             f"{'You have' if mine else 'Opponent has'} {table.life(mine)}"
             for mine in _SIDES
             if table.life(mine) != moment.before.life[mine]
         ]
+        if not effects and not life and not moment.worth_saying:
+            return
         text = ": ".join(filter(None, [head, ", ".join(effects)]))
-        text = ". ".join([_capital(text), *life])
+        text = ". ".join(filter(None, [_capital(text), *life]))
         self.rows.append(Row(text, self._details(text, moment)))
 
     def _settled(self, fact: Fact) -> Fact:
@@ -360,7 +378,9 @@ class _Story:
             fact = replace(fact, name=self.table.name(self._entity(fact)))
         if fact.kind == "spent":
             triggered = fact.entity in self.triggered
-            fact = replace(fact, kind="triggered" if triggered else "destroyed")
+            name = "hidden secret" if fact.name == HIDDEN else fact.name
+            kind = "triggered" if triggered else "destroyed"
+            fact = replace(fact, kind=kind, name=name)
         return fact
 
     def _attack(self, moment: _Moment) -> tuple[str, list[str]]:
@@ -591,6 +611,9 @@ def _phrase(group: list[Fact], damaged: set[int]) -> str:
             return f"{you} became {names}"
         case "hero power":
             return f"{'your' if first.mine else 'enemy'} hero power is now {names}"
+        case "handed over":
+            cards = _listed((f.name for f in group), "enemy " if first.mine else "your ")
+            return f"{cards} went to {_side(first.mine).lower()} hand"
         case "stole":
             return f"{you} took {names}"
         case _:

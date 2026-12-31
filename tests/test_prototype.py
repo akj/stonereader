@@ -20,21 +20,21 @@ from stonereader.prototype.story import Row
 from stonereader.prototype.window import GameFrame
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
-WIN, LOSS = (
+WIN, REWIND = (
     gzip.decompress((FIXTURES / f"ranked_{name}.log.gz").read_bytes()).decode()
-    for name in ("win", "loss")
+    for name in ("win", "rewind")
 )
 CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
 DECKS = """\
-I 02:22:32.0208839 Finding Game With Deck:
-I 02:22:32.0208839 ### Aggro Warrior
+I 21:26:00.0000000 Finding Game With Deck:
+I 21:26:00.0000000 ### Giants Druid
 I 02:26:58.8213425 Finding Game With Deck:
 I 02:26:58.8213425 ### Odyn Warrior
 """
 
 
 def play(logs: Path, log: str) -> list[Game]:
-    session = logs / "Hearthstone_2026_01_02_23_50_00"
+    session = logs / "Hearthstone_2026_01_02_21_00_00"
     session.mkdir(parents=True)
     (session / "Power.log").write_text(log, encoding="utf-8")
     (session / "Decks.log").write_text(DECKS, encoding="utf-8")
@@ -42,12 +42,12 @@ def play(logs: Path, log: str) -> list[Game]:
 
 
 def test_games_are_listed_newest_first_with_their_decks(tmp_path: Path) -> None:
-    # The session began before midnight, and both games after it.
-    assert [game.title for game in play(tmp_path, LOSS + WIN)] == [
+    # The session began before midnight, and the second game after it.
+    assert [game.title for game in play(tmp_path, REWIND + WIN)] == [
         "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
         "January 3, 2:27 AM",
-        "Lost against Paladin, Aggro Warrior, 4 turns, Ranked Wild, "
-        "January 3, 2:23 AM",
+        "Won against Rogue, Giants Druid, 7 turns, Ranked Wild, "
+        "January 2, 9:26 PM",
     ]
 
 
@@ -97,20 +97,30 @@ def test_a_game_reads_as_plays_with_what_they_caused(tmp_path: Path) -> None:
     ]
 
 
-def test_cards_hidden_again_keep_their_names(tmp_path: Path) -> None:
-    [game] = play(tmp_path, LOSS)
+def test_the_coin_is_not_replaced_and_hidden_cards_keep_names(tmp_path: Path) -> None:
+    [game] = play(tmp_path, REWIND)
     texts = [row.text for row in game.rows]
 
-    # The Coin is dealt with the mulligan, but nobody replaced it.
     assert texts[0] == (
-        "Warrior against Paladin. Opponent went first. Opening hand: "
-        "Igneous Lavagorger, Shield Shatter, Chainbreaker Hogger, Shield Block and "
-        "The Coin, after replacing Odyn, Prime Designate, Quality Assurance, "
-        "For Glory! and Shield Shatter"
+        "Druid against Rogue. Opponent went first. Opening hand: Jungle Giants, "
+        "Murozond, Unbounded, Cursed Disciple, Jerry Rig Carpenter and The Coin, "
+        "after replacing Getaway Hogdriver, Mastermind Yogg-Saron and Loatheb"
     )
-    # Magnetizing hides the card once it has joined the other minion.
-    assert "Opponent played Sparkbot: enemy Security Automaton is now 5/7" in texts
-    assert texts[-1] == "You lost. You conceded"
+    # A trade shows the card, then hides it in the deck before the row is told.
+    assert "Opponent traded SI:7 Extortion: opponent drew a card" in texts
+
+
+def test_a_rewind_puts_the_table_back(tmp_path: Path) -> None:
+    [game] = play(tmp_path, REWIND)
+    texts = [row.text for row in game.rows]
+
+    undone = texts.index("Opponent rewound Blessing of the Bronze, undoing it")
+    assert texts[undone - 1] == texts[undone + 1]
+    assert texts[undone + 1] == (
+        "Opponent used Blessing of the Bronze: opponent got a card"
+    )
+    tables = [game.rows[row].details.split("\n\n") for row in (undone - 2, undone)]
+    assert tables[0][1:3] == tables[1][1:3]
 
 
 def test_a_trap_that_hurts_the_attacker_is_told(tmp_path: Path) -> None:

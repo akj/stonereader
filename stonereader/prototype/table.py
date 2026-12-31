@@ -27,6 +27,7 @@ FactKind = Literal[
     "drew",
     "equipped",
     "got",
+    "handed over",
     "healed",
     "hero",
     "hero power",
@@ -168,9 +169,8 @@ class Table:
     def mana_left(self, mine: bool) -> int:
         player = self.players[mine]
         spent = player.tag(GameTag.RESOURCES_USED) + player.tag(GameTag.OVERLOAD_LOCKED)
-        return (
-            player.tag(GameTag.RESOURCES) + player.tag(GameTag.TEMP_RESOURCES) - spent
-        )
+        full = player.tag(GameTag.RESOURCES) + player.tag(GameTag.TEMP_RESOURCES)
+        return max(0, full - spent)
 
     def life(self, mine: bool) -> str:
         """Return a hero's health, such as "14 health and 5 armor"."""
@@ -206,6 +206,8 @@ class Table:
         """Update the table from one packet that isn't a block."""
         if isinstance(packet, packets.CreateGame):
             self._create(packet)
+        elif isinstance(packet, packets.ResetGame):
+            self._rewind()
         elif isinstance(packet, packets.TagChange):
             return self._change(self.entity(packet.entity), {packet.tag: packet.value})
         elif isinstance(packet, packets.ChangeEntity):
@@ -240,16 +242,21 @@ class Table:
             entity.tags.update(player.tags)
             self.players[player.player_id == self.me] = entity
 
+    def _rewind(self) -> None:
+        """Clear the table for the older one that follows in the same block."""
+        for player in self.players.values():
+            player.tags.clear()
+        kept = [self.game, *self.players.values()]
+        self.entities = {entity.id: entity for entity in kept}
+
     def _transform(self, packet: packets.ChangeEntity) -> list[Fact]:
         entity = self.entity(packet.entity)
         before = self.name(entity)
         entity.card_id = packet.card_id or entity.card_id
         facts = self._change(entity, dict(packet.tags))
-        if (
-            entity.zone == Zone.PLAY
-            and entity.type == CardType.MINION
-            and self.name(entity) != before
-        ):
+        on_board = entity.zone == Zone.PLAY and entity.type == CardType.MINION
+        in_hand = entity.zone == Zone.HAND and before != HIDDEN
+        if (on_board or in_hand) and self.name(entity) != before:
             became = self.fact("transformed", entity)
             facts.append(replace(became, name=before, others=(became.name,)))
         return facts
@@ -283,7 +290,11 @@ class Table:
             if kind == "hero" and self.classes[self.mine(entity)] == "unknown class":
                 name = self.cards.class_name(entity.card_id)
                 self.classes[self.mine(entity)] = name
-        if entity.zone != Zone.PLAY or was.zone != Zone.PLAY:
+        moved = was.zone != entity.zone
+        changed_sides = was.tag(GameTag.CONTROLLER) != entity.tag(GameTag.CONTROLLER)
+        if entity.zone == Zone.HAND and changed_sides and not moved:
+            facts.append(self.fact("handed over", entity))
+        if entity.zone != Zone.PLAY or moved:
             return facts
         gained = entity.tag(GameTag.ARMOR) - was.tag(GameTag.ARMOR)
         if entity.type == CardType.HERO and gained > 0:
@@ -291,7 +302,7 @@ class Table:
         if entity.type == CardType.MINION:
             if was.tag(GameTag.DIVINE_SHIELD) and not entity.tag(GameTag.DIVINE_SHIELD):
                 facts.append(self.fact("shield", entity))
-            if was.tag(GameTag.CONTROLLER) != entity.tag(GameTag.CONTROLLER):
+            if changed_sides:
                 facts.append(self.fact("stole", entity))
         # Each turn starts by refilling mana. Only a change mid-turn is news.
         if (
@@ -315,7 +326,7 @@ def _move(old: int, new: int, card_type: int) -> FactKind | None:
     if new == Zone.SECRET and card_type != CardType.ENCHANTMENT:
         return "secret"
     if old == Zone.SECRET and new == Zone.GRAVEYARD:
-        return "spent" if card_type == CardType.SPELL else None
+        return "spent" if card_type != CardType.ENCHANTMENT else None
     if new == Zone.PLAY:
         if on_board:
             return "summoned"
