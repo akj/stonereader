@@ -147,7 +147,7 @@ class _Story:
         """
         table = self.table
         entity = table.entity(block.entity)
-        card_id = entity.card_id or _revealed(block, entity)
+        card_id = entity.card_id or revealed(block, entity)
         owner = entity.tag(GameTag.CONTROLLER)
         before = self._before()
         facts = self._facts(leaves(block))
@@ -532,7 +532,7 @@ class _Story:
         return list(cards.values())
 
 
-def _revealed(block: packets.Block, entity: Entity) -> str:
+def revealed(block: packets.Block, entity: Entity) -> str:
     """Return the card id a block reveals for a card, which it may hide again."""
     for packet in leaves(block):
         if isinstance(packet, (packets.FullEntity, packets.ShowEntity)):

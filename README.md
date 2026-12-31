@@ -30,6 +30,11 @@ uv run python -m stonereader.prototype
 - Decks come from Hearthstone, which lists them each time you log in. The one you
   played last is first. A deck reads by mana cost, and Page Up and Page Down move
   from one cost to the next.
+- While you're in Hearthstone, Control+Shift+L tells you the cards left in your
+  deck, and Control+Shift+P what your opponent has played. They cover games with
+  a deck, not Battlegrounds. StoneReader has to be open, and other programs keep
+  these keys whenever Hearthstone isn't in front. If one of them has a key,
+  StoneReader says so. The keys are listed in the Help menu too.
 - In the cards tab, type part of a name or any words from the card, such as
   "discover dragon", and press Enter. It finds cards you can put in a deck and
   minions and spells from the Battlegrounds tavern.
