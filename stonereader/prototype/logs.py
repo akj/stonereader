@@ -141,7 +141,7 @@ def _dated(began: datetime, stamps: list[str]) -> list[datetime]:
         try:
             at = datetime.combine(last, time.fromisoformat(stamp[:15]))
             last = at if at >= last else at + timedelta(days=1)
-        except ValueError:
+        except (TypeError, ValueError):  # Not a time, or one with a time zone.
             pass
         dated.append(last)
     return dated

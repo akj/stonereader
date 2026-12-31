@@ -49,6 +49,7 @@ class _Before:
 
     life: dict[bool, str]
     stats: dict[int, tuple[int, int]]
+    drawn: dict[bool, int]
 
 
 @dataclass
@@ -125,7 +126,14 @@ class _Story:
 
     def _before(self) -> _Before:
         table = self.table
-        return _Before({mine: table.life(mine) for mine in _SIDES}, table.stats())
+        life = {mine: table.life(mine) for mine in _SIDES}
+        return _Before(life, table.stats(), self._drawn())
+
+    def _drawn(self) -> dict[bool, int]:
+        """Return how many cards the game says each side drew this turn."""
+        players = self.table.players
+        tag = GameTag.NUM_CARDS_DRAWN_THIS_TURN
+        return {mine: players[mine].tag(tag) for mine in _SIDES}
 
     def _during(self, facts: list[Fact]) -> None:
         """Credit facts from outside any play to the moment they followed."""
@@ -151,6 +159,7 @@ class _Story:
     def _play(self, block: packets.Block) -> _Moment:
         table = self.table
         came_from = table.entity(block.entity).zone
+        armor = {m: table.hero(m).tag(GameTag.ARMOR) for m in _SIDES}
         subject, before, facts = self._act(block)
         name = table.name(subject)
         who = "You" if table.mine(subject) else "Opponent"
@@ -173,20 +182,26 @@ class _Story:
             moment.head += f", choosing {table.name(option)}"
         # The card played isn't news about itself.
         own: tuple[FactKind, ...] = (
-            "armor",  # A new hero takes over the old one's armor.
             "discarded",
             "equipped",
             "hero",
             "left",  # Magnetic minions join another one.
+            "put back",
             "secret",
-            "shuffled",
             "summoned",
+        )
+        became_hero = any(
+            fact.entity == subject.id and fact.kind == "hero" for fact in facts
         )
         moment.facts = [
             fact
             for fact in moment.facts
             if not (fact.entity == subject.id and fact.kind in own)
         ]
+        if became_hero:
+            # A new hero takes over the old one's armor, which isn't a gain.
+            carried = table.fact("armor", subject, armor[table.mine(subject)])
+            moment.facts = [fact for fact in moment.facts if fact != carried]
         return moment
 
     def _trigger(self, block: packets.Block) -> None:
@@ -209,7 +224,7 @@ class _Story:
             isinstance(inside, packets.Block) and inside.type == BlockType.FATIGUE
             for inside in walk(block)
         )
-        if subject.type == CardType.PLAYER or fatigue:
+        if subject.type == CardType.PLAYER:
             # Every turn draws a card. Only a card we can see is news. The
             # mulligan deals from here too, and has its own row.
             unseen = all(fact.kind == "drew" and fact.name == HIDDEN for fact in facts)
@@ -351,7 +366,8 @@ class _Story:
         if moment is None:
             return
         table = self.table
-        moment.facts = _tidy([self._settled(fact) for fact in moment.facts])
+        before = moment.before
+        moment.facts = _tidy([self._settled(fact, before) for fact in moment.facts])
         self.triggered.clear()
         damaged = {
             fact.entity
@@ -387,7 +403,7 @@ class _Story:
         text = ". ".join(filter(None, [_capital(text), *life]))
         self.rows.append(Row(text, self._details(text, moment)))
 
-    def _settled(self, fact: Fact) -> Fact:
+    def _settled(self, fact: Fact, before: _Before) -> Fact:
         """Add what the log only showed after the fact."""
         if fact.name == HIDDEN:
             fact = replace(fact, name=self.table.name(self._entity(fact)))
@@ -396,6 +412,9 @@ class _Story:
             name = "hidden secret" if fact.name == HIDDEN else fact.name
             kind = "triggered" if triggered else "destroyed"
             fact = replace(fact, kind=kind, name=name)
+        if fact.kind == "drew" and self._drawn()[fact.mine] == before.drawn[fact.mine]:
+            # Swapping a hand with a deck doesn't count as drawing.
+            fact = replace(fact, kind="took")
         return fact
 
     def _attack(self, moment: _Moment) -> tuple[str, list[str]]:
@@ -534,7 +553,14 @@ def _revealed(block: packets.Block, entity: Entity) -> str:
 
 _SIDES = (True, False)
 # Facts that put a card in front of you.
-_GIVEN: tuple[FactKind, ...] = ("drew", "got", "chose", "burned", "discarded")
+_GIVEN: tuple[FactKind, ...] = (
+    "burned",
+    "chose",
+    "discarded",
+    "drew",
+    "got",
+    "took",
+)
 
 
 def _count(number: int, noun: str) -> str:
@@ -619,6 +645,10 @@ def _phrase(group: list[Fact], damaged: set[int]) -> str:
             return f"{you} now {has} {last.amount} mana crystals"
         case "burned":
             return f"{names} burned from {'your' if first.mine else 'enemy'} full hand"
+        case "took":
+            return f"{you} took {names} from {'your' if first.mine else 'enemy'} deck"
+        case "put back":
+            return f"{names} went into {'your' if first.mine else 'enemy'} deck"
         case "shuffled":
             return f"{names} shuffled into {'your' if first.mine else 'enemy'} deck"
         case "broke":

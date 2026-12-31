@@ -156,8 +156,8 @@ class GameFrame(wx.Frame):
         _add_menu(
             self,
             "&Game",
-            ("&Next turn (Page Down)", lambda: self.step_heading(1)),
-            ("&Previous turn (Page Up)", lambda: self.step_heading(-1)),
+            ("&Next heading (Page Down)", lambda: self.step_heading(1)),
+            ("&Previous heading (Page Up)", lambda: self.step_heading(-1)),
             ("&Close\tEsc", self.Close),
         )
         if self._rows:
@@ -171,7 +171,7 @@ class GameFrame(wx.Frame):
         self._show_details()
 
     def step_heading(self, step: int) -> None:
-        """Move to the next or previous turn, staying put at either end."""
+        """Move to the next or previous heading, such as a turn."""
         row = self.list.GetSelection() + step
         while 0 <= row < len(self._rows):
             if self._rows[row].heading:

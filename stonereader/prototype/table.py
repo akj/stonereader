@@ -33,6 +33,7 @@ FactKind = Literal[
     "hero power",
     "left",
     "mana",
+    "put back",
     "returned",
     "secret",
     "shield",
@@ -40,6 +41,7 @@ FactKind = Literal[
     "spent",
     "stole",
     "summoned",
+    "took",
     "transformed",
     "triggered",
 ]
@@ -334,7 +336,7 @@ def _move(old: int, new: int, card_type: int) -> FactKind | None:
             return "drew"
         return "returned" if old == Zone.PLAY else "got"
     if new == Zone.DECK and card_type != CardType.ENCHANTMENT:
-        return "shuffled"
+        return "put back" if old == Zone.HAND else "shuffled"
     if new == Zone.SECRET and card_type != CardType.ENCHANTMENT:
         return "secret"
     if old == Zone.SECRET and new == Zone.GRAVEYARD:

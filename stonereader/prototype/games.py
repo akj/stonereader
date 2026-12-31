@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from hearthstone.enums import FormatType, GameTag, GameType, PlayState
+from hearthstone.enums import FormatType, GameTag, GameType, PlayState, Zone
+from hslog import packets
 from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype.cards import Cards
@@ -74,9 +75,9 @@ def read_game(log: GameLog, cards: Cards) -> Game:
     if log.game_type in _BATTLEGROUNDS:
         text = "Battlegrounds replays aren't readable yet."
         return Game(f"Battlegrounds, {when}", [Row(text, text)])
-    # A game that reconnects early may not show whose hand is whose at first.
-    found = (FriendlyPlayerExporter(tree).export() for tree in log.trees)
-    table = Table(cards, next(filter(None, found), 1))
+    if not log.trees:
+        raise ValueError("its first line in the log is garbled")
+    table = Table(cards, _me(log))
     rows = tell(log.trees, table)
     result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
     turns = table.players[True].tag(GameTag.TURN)
@@ -91,6 +92,21 @@ def read_game(log: GameLog, cards: Cards) -> Game:
         when,
     ]
     return Game(", ".join(parts), rows)
+
+
+def _me(log: GameLog) -> int:
+    """Return the player whose cards the log can see."""
+    for tree in log.trees:
+        # A game that reconnects early may not show either hand at first.
+        if found := FriendlyPlayerExporter(tree).export():
+            return found
+    # A new session that reconnects lists a whole hand, already face up.
+    for packet in (packet for tree in log.trees for packet in tree.packets):
+        if isinstance(packet, packets.FullEntity) and packet.card_id:
+            tags = dict(packet.tags)
+            if tags.get(GameTag.ZONE) == Zone.HAND:
+                return tags[GameTag.CONTROLLER]
+    return 1
 
 
 def _when(log: GameLog) -> str:
