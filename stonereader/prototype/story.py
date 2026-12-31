@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -28,6 +27,17 @@ from stonereader.prototype.table import (
     entity_id,
     leaves,
     walk,
+)
+from stonereader.prototype.wording import (
+    capital,
+    count,
+    hurt,
+    listed,
+    owned,
+    phrases,
+    side,
+    tidy,
+    whose,
 )
 
 
@@ -234,7 +244,7 @@ class _Story:
                 self.moment = _Moment(subject, head, before, facts)
         elif subject.id != table.game.id and self.opened:
             # Cards that act before the mulligan ends act again after it.
-            card = _capital(_owned(name, table.mine(subject)))
+            card = capital(owned(name, table.mine(subject)))
             head = "" if fades and not facts else f"{card} triggered"
             shown = any(
                 isinstance(packet, packets.MetaData)
@@ -323,7 +333,7 @@ class _Story:
         table = self.table
         first = bool(table.players[True].tag(GameTag.FIRST_PLAYER))
         order = "You went first" if first else "Opponent went first"
-        hand = _listed(map(table.name, table.in_zone(True, Zone.HAND)))
+        hand = listed(map(table.name, table.in_zone(True, Zone.HAND)))
         text = (
             f"{table.classes[True]} against {table.classes[False]}. {order}. "
             f"Opening hand: {hand}"
@@ -332,7 +342,7 @@ class _Story:
         dealt = map(table.entity, self.dealt)
         replaced = [table.name(card) for card in dealt if card.zone == Zone.DECK]
         if replaced:
-            text += f", after replacing {_listed(replaced)}"
+            text += f", after replacing {listed(replaced)}"
         self.rows.append(Row(text, self._details(text), heading=True))
 
     def _turn(self) -> None:
@@ -368,7 +378,7 @@ class _Story:
             return
         table = self.table
         before = moment.before
-        moment.facts = _tidy([self._settled(fact, before) for fact in moment.facts])
+        moment.facts = tidy([self._settled(fact, before) for fact in moment.facts])
         self.triggered.clear()
         damaged = {
             fact.entity
@@ -391,8 +401,8 @@ class _Story:
             target = table.fact("damage", moment.target)
             hit = {fact.entity for fact in moment.facts}
             if target.entity not in hit and target.name != HIDDEN:
-                head += f" on {_whose(target)}"
-        effects += _phrases(moment.facts, damaged) + self._buffs(moment)
+                head += f" on {whose(target)}"
+        effects += phrases(moment.facts, damaged) + self._buffs(moment)
         life = [
             f"{'You have' if mine else 'Opponent has'} {table.life(mine)}"
             for mine in _SIDES
@@ -401,7 +411,7 @@ class _Story:
         if not effects and not life and not moment.worth_saying:
             return
         text = ": ".join(filter(None, [head, ", ".join(effects)]))
-        text = ". ".join(filter(None, [_capital(text), *life]))
+        text = ". ".join(filter(None, [capital(text), *life]))
         self.rows.append(Row(text, self._details(text, moment)))
 
     def _settled(self, fact: Fact, before: _Before) -> Fact:
@@ -423,18 +433,10 @@ class _Story:
         table = self.table
         assert moment.attack is not None
         attacker, defender = moment.attack
-        dealt = sum(
-            fact.amount
-            for fact in moment.facts
-            if fact.kind == "damage" and fact.entity == defender
-        )
-        taken = sum(
-            fact.amount
-            for fact in moment.facts
-            if fact.kind == "damage" and fact.entity == attacker
-        )
+        dealt = hurt(moment.facts, defender)
+        taken = hurt(moment.facts, attacker)
         target = table.fact("damage", table.entity(defender))
-        who = _whose(table.fact("damage", moment.subject))
+        who = whose(table.fact("damage", moment.subject))
         # A hero never strikes back, so a trap did any damage to the attacker.
         said = (defender,) if target.is_hero else (attacker, defender)
         moment.facts = [
@@ -443,11 +445,11 @@ class _Story:
             if fact.kind != "damage" or fact.entity not in said
         ]
         if target.is_hero:
-            hit = f"hit {_whose(target)} for {dealt}"
-            return f"{who} {hit if dealt else f'attacked {_whose(target)}'}", []
+            hit = f"hit {whose(target)} for {dealt}"
+            return f"{who} {hit if dealt else f'attacked {whose(target)}'}", []
         blows = [f"{dealt} damage dealt"] if dealt else []
         blows += [f"{taken} taken"] if taken else []
-        return f"{who} attacked {_whose(target)}", blows
+        return f"{who} attacked {whose(target)}", blows
 
     def _buffs(self, moment: _Moment) -> list[str]:
         """Say which minions already on the board changed attack or health."""
@@ -460,7 +462,7 @@ class _Story:
         }
         said = []
         for mine in _SIDES:
-            side = "your" if mine else "enemy"
+            owner = "your" if mine else "enemy"
             names = [
                 f"{table.name(table.entity(number))} "
                 f"{after[number][0]}/{table.entity(number).health}"
@@ -469,9 +471,9 @@ class _Story:
             ]
             if len(names) == 1:
                 stats = names[0].rpartition(" ")
-                said.append(f"{side} {stats[0]} is now {stats[2]}")
+                said.append(f"{owner} {stats[0]} is now {stats[2]}")
             elif names:
-                said.append(f"{side} minions are now {_listed(names)}")
+                said.append(f"{owner} minions are now {listed(names)}")
         return said
 
     def _details(self, text: str, moment: _Moment | None = None) -> str:
@@ -513,14 +515,14 @@ class _Story:
             if secrets:
                 names = [table.name(card) for card in secrets if card.card_id]
                 hidden = len(secrets) - len(names)
-                names += [_count(hidden, "hidden secret")] if hidden else []
-                lines.append(f"Secrets and quests: {_listed(names)}.")
+                names += [count(hidden, "hidden secret")] if hidden else []
+                lines.append(f"Secrets and quests: {listed(names)}.")
             board = table.board(mine)
-            count = _count(len(board), "card") if board else "empty"
-            lines.append(f"{_side(mine)} board: {count}.")
+            size = count(len(board), "card") if board else "empty"
+            lines.append(f"{side(mine)} board: {size}.")
             lines += [f"{n}. {table.describe(card)}" for n, card in enumerate(board, 1)]
             known = [table.name(card) for card in hand if card.card_id]
-            lines.append(f"{_count(len(hand), 'card')} in hand, {deck} in deck.")
+            lines.append(f"{count(len(hand), 'card')} in hand, {deck} in deck.")
             if known and not mine:
                 lines.append("You know of:")
             lines += [f"{n}. {name}" for n, name in enumerate(known, 1)]
@@ -550,8 +552,6 @@ def _revealed(block: packets.Block, entity: Entity) -> str:
     return ""
 
 
-# Wording
-
 _SIDES = (True, False)
 # Facts that put a card in front of you.
 _GIVEN: tuple[FactKind, ...] = (
@@ -562,164 +562,3 @@ _GIVEN: tuple[FactKind, ...] = (
     "got",
     "took",
 )
-
-
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}{'s' * (number != 1)}"
-
-
-def _tidy(facts: list[Fact]) -> list[Fact]:
-    """Tell a card you chose and then took once, by how you took it.
-
-    A chosen card doesn't always reach your hand. Some only go on top of your
-    deck, so those stay as "chose".
-    """
-    kept: list[Fact] = []
-    for fact in facts:
-        if fact.kind in ("drew", "got", "took") and fact.mine:
-            chosen = [f for f in kept if f.kind == "chose" and f.name == fact.name]
-            if chosen:
-                at = kept.index(chosen[0])
-                kept[at] = replace(fact, others=chosen[0].others)
-                continue
-        kept.append(fact)
-    return kept
-
-
-def _phrases(facts: list[Fact], damaged: set[int]) -> list[str]:
-    """Say facts in the order they happened, with like ones said together."""
-    # A secret goes away last, but it caused the rest.
-    facts = sorted(facts, key=lambda fact: fact.kind != "triggered")
-    said: dict[tuple[Any, ...], list[Fact]] = {}
-    totals: dict[tuple[str, int], int] = Counter()
-    for fact in facts:
-        if fact.kind in ("damage", "healed", "armor"):
-            totals[fact.kind, fact.entity] += fact.amount
-    told: set[tuple[str, int]] = set()
-    for fact in facts:
-        key: tuple[Any, ...]
-        if fact.kind in ("damage", "healed", "armor"):
-            if (fact.kind, fact.entity) in told or not fact.amount:
-                continue
-            told.add((fact.kind, fact.entity))
-            fact = replace(fact, amount=totals[fact.kind, fact.entity])
-            # Armor is said as "you gained", so it can't share a phrase.
-            key = (fact.kind, fact.amount, fact.kind == "armor" and fact.mine)
-        elif fact.kind in ("chose", "transformed", "mana") or fact.others:
-            key = (fact.kind, fact.entity)
-        elif fact.kind in ("died", "destroyed", "returned", "shield", "triggered"):
-            key = (fact.kind,)
-        else:
-            key = (fact.kind, fact.mine)
-        said.setdefault(key, []).append(fact)
-    return [_phrase(group, damaged) for group in said.values()]
-
-
-def _phrase(group: list[Fact], damaged: set[int]) -> str:
-    first, last = group[0], group[-1]
-    you = "you" if first.mine else "opponent"
-    names = _listed(fact.name for fact in group)
-    match first.kind:
-        case "damage":
-            return f"{first.amount} damage to {_targets(group)}"
-        case "healed":
-            return f"{first.amount} healing to {_targets(group)}"
-        case "armor":
-            return f"{you} gained {first.amount} armor"
-        case "died":
-            if len(group) > 1 and {fact.entity for fact in group} == damaged:
-                return "both died" if len(group) == 2 else f"all {len(group)} died"
-            return f"{_targets(group)} died"
-        case "triggered":
-            return f"{_targets(group)} triggered"
-        case "destroyed":
-            verb = "was" if len(group) == 1 else "were"
-            return f"{_targets(group)} {verb} destroyed"
-        case "shield":
-            return f"{_targets(group)} lost divine shield"
-        case "returned":
-            return f"{_targets(group)} returned to hand"
-        case "transformed":
-            return f"{_whose(first)} became {last.others[0]}"
-        case "mana":
-            has = "have" if first.mine else "has"
-            return f"{you} now {has} {last.amount} mana crystals"
-        case "burned":
-            return f"{names} burned from {'your' if first.mine else 'enemy'} full hand"
-        case "took":
-            return f"{you} took {names} from {'your' if first.mine else 'enemy'} deck"
-        case "put back":
-            return f"{names} went into {'your' if first.mine else 'enemy'} deck"
-        case "shuffled":
-            return f"{names} shuffled into {'your' if first.mine else 'enemy'} deck"
-        case "broke":
-            return f"{_side(first.mine).lower()} {names} broke"
-        case "left":
-            return f"{_targets(group)} left the board"
-        case "secret":
-            return f"{you} put {names} into play"
-        case "hero":
-            return f"{you} became {names}"
-        case "hero power":
-            return f"{'your' if first.mine else 'enemy'} hero power is now {names}"
-        case "handed over":
-            cards = _listed((f.name for f in group), "enemy " if first.mine else "your ")
-            return f"{cards} went to {_side(first.mine).lower()} hand"
-        case "stole":
-            return f"{you} took {names}"
-        case _:
-            over = f" over {_listed(first.others)}" if first.others else ""
-            return f"{you} {first.kind} {names}{over}"
-
-
-def _side(mine: bool) -> str:
-    return "Your" if mine else "Opponent's"
-
-
-def _whose(fact: Fact) -> str:
-    if fact.is_hero:
-        return "you" if fact.mine else "opponent"
-    return _owned(fact.name, fact.mine)
-
-
-def _owned(name: str, mine: bool) -> str:
-    if name == HIDDEN:
-        return "one of your cards" if mine else "a hidden enemy card"
-    return f"{'your' if mine else 'enemy'} {name}"
-
-
-def _targets(facts: list[Fact]) -> str:
-    """List targets, saying whose each group is once."""
-    said = [_whose(fact) for fact in facts if fact.is_hero]
-    for mine, side in ((False, "enemy"), (True, "your")):
-        names = [f.name for f in facts if not f.is_hero and f.mine is mine]
-        if names:
-            said.append(_listed(names, f"{side} "))
-    return " and ".join(said)
-
-
-def _listed(names: Iterable[str], side: str = "") -> str:
-    """Join names for speech, repeats last: "enemy Ice Block and 2 Wisp".
-
-    ``side`` is said once, before the first name: "2 enemy Wisp".
-    """
-    counts = Counter(names)
-    hidden = counts.pop(HIDDEN, 0)
-    said = [name for name, n in counts.items() if n == 1]
-    repeats = [(n, name) for name, n in counts.items() if n > 1]
-    if said:
-        said[0] = side + said[0]
-        side = ""
-    for n, name in repeats:
-        said.append(f"{n} {side}{name}")
-        side = ""
-    if hidden:
-        said.append(HIDDEN if hidden == 1 else f"{hidden} cards")
-    if len(said) < 2:
-        return "".join(said) or "nothing"
-    return f"{', '.join(said[:-1])} and {said[-1]}"
-
-
-def _capital(text: str) -> str:
-    return text[:1].upper() + text[1:]
-
