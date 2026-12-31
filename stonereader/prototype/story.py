@@ -28,9 +28,6 @@ from stonereader.prototype.table import (
     leaves,
 )
 
-# TRIGGER_KEYWORD of a deathrattle, which belongs to the play that killed it.
-_DEATHRATTLE = GameTag.DEATHRATTLE
-
 
 @dataclass(frozen=True)
 class Row:
@@ -163,7 +160,8 @@ class _Story:
         table = self.table
         subject = table.entity(block.entity)
         in_action = table.game.tag(GameTag.STEP) == Step.MAIN_ACTION
-        follows = in_action or block.trigger_keyword == _DEATHRATTLE
+        # A deathrattle belongs to whatever killed the minion.
+        follows = in_action or block.trigger_keyword == GameTag.DEATHRATTLE
         if self.moment is not None and follows:
             self._during(self._facts(leaves(block)))
             return
@@ -494,7 +492,8 @@ def _phrases(facts: list[Fact], damaged: set[int]) -> list[str]:
                 continue
             told.add((fact.kind, fact.entity))
             fact = replace(fact, amount=totals[fact.kind, fact.entity])
-            key = (fact.kind, fact.amount)
+            # Armor is said as "you gained", so it can't share a phrase.
+            key = (fact.kind, fact.amount, fact.kind == "armor" and fact.mine)
         elif fact.kind in ("chose", "transformed", "mana"):
             key = (fact.kind, fact.entity)
         elif fact.kind in ("died", "returned", "shield", "triggered"):

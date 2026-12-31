@@ -1,0 +1,637 @@
+[
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 10,
+"id": "AV_108",
+"name": "Shield Shatter",
+"rarity": "RARE",
+"set": "ALTERAC_VALLEY",
+"spellSchool": "FROST",
+"text": "[x]Deal $5 damage to all\nminions. Costs (1) less\nfor each Armor you have.",
+"type": "SPELL"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 2,
+"health": 2,
+"id": "BE_298",
+"name": "Scion of Insight",
+"rarity": "RARE",
+"set": "BE",
+"text": "[x]<b>Battlecry:</b> <b>Discover</b> a Blood,\nFrost or Unholy card. Gain\n<b>Lifesteal</b>, <b>Reborn</b> or <b>Rush</b>\nbased on your choice.",
+"type": "MINION"
+},
+{
+"attack": 3,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 3,
+"health": 3,
+"id": "CATA_161",
+"name": "Gruesome Nightmare",
+"race": "BEAST",
+"races": [
+"BEAST"
+],
+"rarity": "EPIC",
+"set": "CATACLYSM",
+"targetingArrowText": "Choose a minion in your hand or battlefield.",
+"text": "<b>Battlecry:</b> Give a minion in your hand or battlefield Attack equal to this minion's Attack.",
+"type": "MINION"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"id": "CATA_161e",
+"name": "Nightmarish",
+"set": "CATACLYSM",
+"text": "Increased Attack.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 3,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 2,
+"health": 1,
+"id": "CATA_464",
+"name": "Blackwing Experiment",
+"race": "DRAGON",
+"races": [
+"UNDEAD",
+"DRAGON"
+],
+"rarity": "RARE",
+"runeCost": {
+"blood": 0,
+"frost": 1,
+"unholy": 0
+},
+"set": "CATACLYSM",
+"text": "[x]<b>Deathrattle:</b> Get a\n2-Cost spell that deals\nthis minion's Attack\ndamage.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "CORE_EX1_606",
+"name": "Shield Block",
+"rarity": "COMMON",
+"set": "CORE",
+"text": "Gain 5 Armor.\nDraw a card.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"cost": 2,
+"id": "CS2_102_H3",
+"name": "Armor Up!",
+"rarity": "FREE",
+"set": "LEGACY",
+"text": "<b>Hero Power</b>\nGain $d2 Armor.",
+"type": "HERO_POWER"
+},
+{
+"cardClass": "WARRIOR",
+"classes": [
+"SHAMAN",
+"WARRIOR"
+],
+"collectible": true,
+"cost": 4,
+"id": "DEEP_010",
+"isMiniSet": true,
+"name": "Aftershocks",
+"rarity": "RARE",
+"set": "WILD_WEST",
+"spellSchool": "NATURE",
+"text": "Deal $1 damage to all minions, three times. Costs (2) less if you cast a spell last turn.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "EDR_100t",
+"name": "Waking Terror",
+"set": "EMERALD_DREAM",
+"text": "+3 Attack and <b>Lifesteal</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "EDR_100t3",
+"name": "Bundled Up",
+"set": "EMERALD_DREAM",
+"text": "+4 Health and <b>Taunt</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "EDR_100t5",
+"name": "Living Nightmare",
+"set": "EMERALD_DREAM",
+"text": "When you play this minion, summon a 2/2 copy of it.",
+"type": "SPELL"
+},
+{
+"cardClass": "HUNTER",
+"id": "EDR_100t5e",
+"name": "Living Nightmare",
+"set": "EMERALD_DREAM",
+"text": "When you play this minion, summon a 2/2 copy of it.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "EDR_100t5e5",
+"name": "Living Nightmare",
+"set": "EMERALD_DREAM",
+"text": "2/2.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"id": "EDR_102t",
+"name": "Dark Gift",
+"set": "EMERALD_DREAM",
+"text": "Executes nightmare bonus",
+"type": "SPELL"
+},
+{
+"attack": 4,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 4,
+"elite": true,
+"health": 4,
+"id": "EDR_856",
+"name": "Nightmare Lord Xavius",
+"race": "DEMON",
+"races": [
+"DEMON"
+],
+"rarity": "LEGENDARY",
+"set": "EMERALD_DREAM",
+"text": "<b>Battlecry:</b> <b>Discover</b> a minion from your deck. Give it a <b>Dark Gift</b>.",
+"type": "MINION"
+},
+{
+"attack": 10,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 100,
+"elite": true,
+"health": 10,
+"id": "GDB_142",
+"name": "The Ceaseless Expanse",
+"rarity": "LEGENDARY",
+"set": "SPACE",
+"text": "[x]Costs (1) less for each time\na card was drawn, played, or\ndestroyed. <b>Battlecry:</b> Destroy\nall other minions.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 58799,
+"id": "HERO_01c",
+"name": "Deathwing",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"attack": 1,
+"cardClass": "DEATHKNIGHT",
+"cost": 1,
+"health": 1,
+"id": "HERO_11bpt",
+"name": "Frail Ghoul",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "FREE",
+"set": "BASIC",
+"text": "[x]<b>Charge</b>\nAt the end of your turn,\nthis minion dies.",
+"type": "MINION"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"cost": 2,
+"id": "HERO_11cbp",
+"name": "Ghoul Charge",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"text": "[x]<b>Hero Power</b>\nSummon a 1/1 Ghoul\nwith <b>Charge</b>. It dies at\nend of turn.",
+"type": "HERO_POWER"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 99218,
+"id": "HERO_11q_LichKing",
+"name": "Thassarian Arthas",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "ICC_281",
+"name": "Forge of Souls",
+"rarity": "COMMON",
+"set": "ICECROWN",
+"text": "Draw 2 weapons from your deck.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 5,
+"id": "JAIL_307",
+"name": "Crowd Control",
+"rarity": "RARE",
+"set": "ESCAPEFROM_VIOLET_HOLD",
+"spellSchool": "FIRE",
+"text": "Deal $2 damage to all minions, twice. If your deck has 25 or more cards, this costs (2) less.",
+"type": "SPELL"
+},
+{
+"attack": 10,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 8,
+"elite": true,
+"health": 10,
+"id": "JAIL_384",
+"name": "Chainbreaker Hogger",
+"rarity": "LEGENDARY",
+"set": "ESCAPEFROM_VIOLET_HOLD",
+"text": "[x]<b>Taunt</b>\n<b>Start of Game:</b> Duplicate\nall other <b>Legendary</b> cards\nin your deck.",
+"type": "MINION"
+},
+{
+"attack": 3,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 3,
+"elite": true,
+"health": 4,
+"id": "REV_018",
+"name": "Prince Renathal",
+"rarity": "LEGENDARY",
+"set": "REVENDRETH",
+"text": "Your deck size and\nstarting Health are 40.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "REV_018e",
+"name": "Renathal's Vigor",
+"set": "REVENDRETH",
+"text": "Health Set to 40",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"id": "RLK_025o",
+"name": "Glacial Advance",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "The next spell you cast this turn costs (2) less.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 3,
+"id": "RLK_512",
+"name": "Glacial Advance",
+"rarity": "COMMON",
+"runeCost": {
+"blood": 0,
+"frost": 1,
+"unholy": 0
+},
+"set": "PATH_OF_ARTHAS",
+"spellSchool": "FROST",
+"text": "Deal $4 damage.\nYour next spell this turn costs (2) less.",
+"type": "SPELL"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 3,
+"health": 2,
+"id": "RLK_708",
+"name": "Chillfallen Baron",
+"race": "UNDEAD",
+"races": [
+"UNDEAD",
+"DRAENEI"
+],
+"rarity": "COMMON",
+"set": "CORE",
+"text": "<b>Battlecry and Deathrattle:</b> Draw a card.",
+"type": "MINION"
+},
+{
+"attack": 0,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 1,
+"durability": 0,
+"elite": true,
+"health": 4,
+"id": "SCH_259",
+"name": "Sphere of Sapience",
+"rarity": "LEGENDARY",
+"set": "SCHOLOMANCE",
+"text": "[x]At the start of your turn,\nlook at your top card. You\ncan put it on the bottom\n and lose 1 Durability.",
+"type": "WEAPON"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideStats": true,
+"id": "SCH_259t",
+"name": "A New Fate",
+"set": "SCHOLOMANCE",
+"text": "Draw a different card.",
+"type": "SPELL"
+},
+{
+"attack": 3,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 4,
+"health": 5,
+"id": "TID_714",
+"isMiniSet": true,
+"name": "Igneous Lavagorger",
+"race": "ELEMENTAL",
+"races": [
+"ELEMENTAL",
+"BEAST"
+],
+"rarity": "COMMON",
+"set": "THE_SUNKEN_CITY",
+"text": "[x]<b>Taunt</b>\n <b>Battlecry:</b> <b>Dredge</b>. Gain\n Armor equal to its Cost.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 5,
+"id": "TIME_715",
+"name": "For Glory!",
+"rarity": "COMMON",
+"set": "TIME_TRAVEL",
+"text": "Draw 2 cards. Costs\n(1) less for each minion your opponent controls.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "TIME_873",
+"name": "Unleash the Crocolisks",
+"rarity": "COMMON",
+"set": "TIME_TRAVEL",
+"text": "Gain 10 Armor.\nSummon two 2/3 Beasts for your opponent.",
+"type": "SPELL"
+},
+{
+"attack": 3,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 4,
+"elite": true,
+"hasDiamondSkin": true,
+"health": 5,
+"id": "TLC_100",
+"name": "Elise the Navigator",
+"rarity": "LEGENDARY",
+"set": "THE_LOST_CITY",
+"text": "<b>Battlecry:</b> If your deck started with 10 cards of different Costs, craft a custom location.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 5,
+"health": 2,
+"id": "TLC_100t2",
+"name": "Terror Run",
+"set": "THE_LOST_CITY",
+"text": "{0} {1}",
+"type": "LOCATION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "TLC_100t24e2",
+"name": "Snap!",
+"set": "THE_LOST_CITY",
+"text": "+2 Attack this turn.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 2,
+"cardClass": "NEUTRAL",
+"cost": 1,
+"health": 1,
+"id": "TLC_101t",
+"name": "Nesting Raptor",
+"race": "BEAST",
+"races": [
+"BEAST"
+],
+"set": "THE_LOST_CITY",
+"text": "<b>Rush</b>",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "TOY_605",
+"name": "Quality Assurance",
+"rarity": "COMMON",
+"set": "WHIZBANGS_WORKSHOP",
+"text": "Draw 2 <b>Taunt</b> minions.",
+"type": "SPELL"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 4,
+"health": 4,
+"id": "TOY_824",
+"name": "Darkthorn Quilter",
+"race": "UNDEAD",
+"races": [
+"UNDEAD",
+"QUILBOAR"
+],
+"rarity": "COMMON",
+"runeCost": {
+"blood": 0,
+"frost": 0,
+"unholy": 1
+},
+"set": "WHIZBANGS_WORKSHOP",
+"text": "[x]At the end of your turn,\ndeal this minion's Attack\ndamage randomly split\n   among enemies.",
+"type": "MINION"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"id": "TOY_825e2",
+"name": "Soulbind",
+"set": "WHIZBANGS_WORKSHOP",
+"text": "+2/+2.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"cost": 1,
+"id": "TOY_825t",
+"name": "Spinel Spellstone",
+"rarity": "RARE",
+"runeCost": {
+"blood": 1,
+"frost": 0,
+"unholy": 0
+},
+"set": "WHIZBANGS_WORKSHOP",
+"text": "Give Undead in your hand +2/+2. <i>(Gain 5 <b>Corpses</b> to upgrade.)</i>",
+"type": "SPELL"
+},
+{
+"attack": 1,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 1,
+"elite": true,
+"hasDiamondSkin": true,
+"health": 3,
+"id": "TSC_908",
+"name": "Sir Finley, Sea Guide",
+"race": "MURLOC",
+"races": [
+"MURLOC"
+],
+"rarity": "LEGENDARY",
+"set": "THE_SUNKEN_CITY",
+"text": "[x]<b>Battlecry:</b> Swap your\nhand with the bottom of\nyour deck.",
+"type": "MINION"
+},
+{
+"attack": 8,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 8,
+"elite": true,
+"health": 8,
+"id": "TTN_811",
+"name": "Odyn, Prime Designate",
+"rarity": "LEGENDARY",
+"set": "TITANS",
+"text": "[x]<b>Battlecry:</b> For the rest of the\ngame, after your hero gains\nArmor, they gain that much\nAttack for that turn.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"id": "TTN_811e",
+"name": "Impenetrable",
+"set": "TITANS",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "WARRIOR",
+"id": "TTN_811e1",
+"name": "The Best Offense...",
+"set": "TITANS",
+"text": "Increased Attack this turn.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 2,
+"health": 2,
+"id": "VAC_514",
+"name": "Dreadhound Handler",
+"race": "PIRATE",
+"races": [
+"UNDEAD",
+"PIRATE"
+],
+"rarity": "COMMON",
+"set": "ISLAND_VACATION",
+"text": "[x]<b>Rush</b>\n<b>Deathrattle:</b> Summon a 1/1\nDreadhound with <b>Reborn</b>.",
+"type": "MINION"
+},
+{
+"attack": 1,
+"cardClass": "DEATHKNIGHT",
+"cost": 1,
+"health": 1,
+"id": "VAC_514t",
+"name": "Dreadhound",
+"race": "UNDEAD",
+"races": [
+"UNDEAD",
+"BEAST"
+],
+"set": "ISLAND_VACATION",
+"text": "<b>Reborn</b>",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 3,
+"id": "VAC_528",
+"name": "All You Can Eat",
+"rarity": "RARE",
+"set": "ISLAND_VACATION",
+"text": "Draw three minions of different minion types.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 4,
+"id": "YOG_502",
+"isMiniSet": true,
+"name": "Sanitize",
+"rarity": "COMMON",
+"set": "TITANS",
+"text": "[x]Deal damage equal to\nyour Armor to all minions.\n<b>Forge:</b> Gain 3 Armor first.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"cost": 4,
+"id": "YOG_502t",
+"name": "Sanitize",
+"rarity": "COMMON",
+"set": "TITANS",
+"text": "<b>Forged</b>\nGain 3 Armor, then deal damage equal to your Armor to all minions.",
+"type": "SPELL"
+}
+]
