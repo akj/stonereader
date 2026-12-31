@@ -21,15 +21,12 @@ from hslog.exceptions import NoSuchEnum
 logger = logging.getLogger(__name__)
 
 _SESSION = "Hearthstone_%Y_%m_%d_%H_%M_%S"
-_TIME = r"((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d+)"
 _GAME_STARTS = re.compile(
-    rf"^D {_TIME} GameState\.DebugPrintPower\(\) - +CREATE_GAME".encode(),
-    re.MULTILINE,
+    rb"^D (\S+) GameState\.DebugPrintPower\(\) - +CREATE_GAME", re.MULTILINE
 )
 _SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
 _QUEUED = re.compile(
-    rf"^I {_TIME} Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$",
-    re.MULTILINE,
+    r"^I (\S+) Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$", re.MULTILINE
 )
 
 
@@ -69,7 +66,7 @@ def games(session: Path) -> Iterator[GameLog]:
     log = (session / "Power.log").read_bytes()
     found = list(_GAME_STARTS.finditer(log))
     starts = [match.start() for match in found]
-    times = _dated(began, [match[1].decode() for match in found])
+    times = _dated(began, [match[1].decode("utf-8", "replace") for match in found])
     # A reconnect starts the same game again, which its seed gives away.
     spans: list[list[_Span]] = []
     for start, end, at in zip(starts, [*starts[1:], len(log)], times, strict=True):
@@ -134,12 +131,18 @@ def _queued_decks(session: Path, began: datetime) -> list[tuple[datetime, str]]:
 
 
 def _dated(began: datetime, stamps: list[str]) -> list[datetime]:
-    """Date a log's times, which have no date. Midnight sets the clock back."""
+    """Date a log's times, which have no date. Midnight sets the clock back.
+
+    A garbled time counts as the one before it.
+    """
     dated = []
     last = began
     for stamp in stamps:
-        at = datetime.combine(last, time.fromisoformat(stamp[:15]))
-        last = at if at >= last else at + timedelta(days=1)
+        try:
+            at = datetime.combine(last, time.fromisoformat(stamp[:15]))
+            last = at if at >= last else at + timedelta(days=1)
+        except ValueError:
+            pass
         dated.append(last)
     return dated
 

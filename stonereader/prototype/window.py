@@ -19,6 +19,27 @@ logger = logging.getLogger(__name__)
 _MARGIN = 8
 
 
+class _List(wx.ListBox):
+    """A list box that never animates its scrolling.
+
+    Windows animates the first scroll in each list, which holds back the next
+    line, and so the screen reader, for almost half a second.
+    """
+
+    def __init__(self, parent: wx.Window, rows: list[str]) -> None:
+        super().__init__(parent, choices=rows, style=wx.LB_SINGLE)
+        self.Bind(wx.EVT_KEY_DOWN, self._on_key)
+
+    def _on_key(self, event: wx.KeyEvent) -> None:
+        self.Freeze()
+        wx.CallAfter(self._thaw)
+        event.Skip()
+
+    def _thaw(self) -> None:
+        if self:
+            self.Thaw()
+
+
 class GamesFrame(wx.Frame):
     """Lists the games ``load`` yields. Enter opens one in its own window."""
 
@@ -30,7 +51,7 @@ class GamesFrame(wx.Frame):
         self._waiting = False
         panel = wx.Panel(self)
         label = wx.StaticText(panel, label="&Games")
-        self.list = wx.ListBox(panel, style=wx.LB_SINGLE)
+        self.list = _List(panel, [])
         open_button = wx.Button(panel, label="&Open")
         open_button.SetDefault()
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -70,7 +91,7 @@ class GamesFrame(wx.Frame):
     def _on_game_closed(self, event: wx.CloseEvent) -> None:
         # Windows gives focus back to this window, but not to the list in it.
         event.Skip()
-        wx.CallAfter(self.list.SetFocus)
+        wx.CallAfter(lambda: self and self.list.SetFocus())
 
     def _work(self, loading: int) -> None:
         problem = "No games found. Hearthstone hasn't kept a log of any"
@@ -113,9 +134,7 @@ class GameFrame(wx.Frame):
         self._rows = game.rows
         panel = wx.Panel(self)
         plays_label = wx.StaticText(panel, label="&Plays")
-        self.list = wx.ListBox(
-            panel, choices=[row.text for row in game.rows], style=wx.LB_SINGLE
-        )
+        self.list = _List(panel, [row.text for row in game.rows])
         details_label = wx.StaticText(panel, label="&Details")
         # Unwrapped, so each line reads whole.
         self.details = wx.TextCtrl(
@@ -146,7 +165,9 @@ class GameFrame(wx.Frame):
         self.list.SetFocus()
 
     def select(self, row: int) -> None:
+        self.list.Freeze()
         self.list.SetSelection(row)
+        self.list.Thaw()
         self._show_details()
 
     def step_heading(self, step: int) -> None:

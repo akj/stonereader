@@ -172,6 +172,18 @@ class Table:
         full = player.tag(GameTag.RESOURCES) + player.tag(GameTag.TEMP_RESOURCES)
         return max(0, full - spent)
 
+    def option(self, card: Entity, number: int | None) -> Entity | None:
+        """Return the ability or Choose One option a play picked, if it had any."""
+        options = [
+            entity
+            for entity in self.entities.values()
+            if entity.tag(GameTag.PARENT_CARD) == card.id
+        ]
+        options.sort(key=lambda entity: entity.id)
+        if number is None or not 0 <= number < len(options):
+            return None
+        return options[number]
+
     def life(self, mine: bool) -> str:
         """Return a hero's health, such as "14 health and 5 armor"."""
         hero = self.hero(mine)
@@ -252,7 +264,7 @@ class Table:
     def _transform(self, packet: packets.ChangeEntity) -> list[Fact]:
         entity = self.entity(packet.entity)
         before = self.name(entity)
-        entity.card_id = packet.card_id or entity.card_id
+        entity.card_id = packet.card_id
         facts = self._change(entity, dict(packet.tags))
         on_board = entity.zone == Zone.PLAY and entity.type == CardType.MINION
         in_hand = entity.zone == Zone.HAND and before != HIDDEN

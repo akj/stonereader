@@ -64,6 +64,7 @@ class _Moment:
     facts: list[Fact] = field(default_factory=list)
     attack: tuple[int, int] | None = None
     target: Entity | None = None
+    option: Entity | None = None
     is_trigger: bool = False
     worth_saying: bool = True
 
@@ -154,7 +155,8 @@ class _Story:
         name = table.name(subject)
         who = "You" if table.mine(subject) else "Opponent"
         target = table.entity(block.target) if entity_id(block.target) else None
-        moment = _Moment(subject, "", before, facts, target=target)
+        option = table.option(subject, block.suboption)
+        moment = _Moment(subject, "", before, facts, target=target, option=option)
         if block.type == BlockType.ATTACK:
             moment.attack = (subject.id, entity_id(block.target))
         elif block.type == BlockType.DECK_ACTION:
@@ -167,8 +169,11 @@ class _Story:
             moment.head = f"{who} played {secret}"
         else:
             moment.head = f"{who} played {name}"
+        if option is not None and option.card_id:
+            moment.head += f", choosing {table.name(option)}"
         # The card played isn't news about itself.
         own: tuple[FactKind, ...] = (
+            "armor",  # A new hero takes over the old one's armor.
             "discarded",
             "equipped",
             "hero",
@@ -200,12 +205,16 @@ class _Story:
         self.close()
         subject, before, facts = self._act(block)
         name = table.name(subject)
-        if subject.type == CardType.PLAYER:
+        fatigue = any(
+            isinstance(inside, packets.Block) and inside.type == BlockType.FATIGUE
+            for inside in walk(block)
+        )
+        if subject.type == CardType.PLAYER or fatigue:
             # Every turn draws a card. Only a card we can see is news. The
             # mulligan deals from here too, and has its own row.
             unseen = all(fact.kind == "drew" and fact.name == HIDDEN for fact in facts)
             if table.game.tag(GameTag.STEP) != Step.BEGIN_MULLIGAN and not unseen:
-                head = "Fatigue" if block.type == BlockType.FATIGUE else ""
+                head = "Fatigue" if fatigue else ""
                 self.moment = _Moment(subject, head, before, facts)
         elif subject.id != table.game.id and self.opened:
             # Cards that act before the mulligan ends act again after it.
@@ -231,8 +240,9 @@ class _Story:
         self.close()
         subject, before, _ = self._act(block)
         who = "You" if self.table.mine(subject) else "Opponent"
-        text = f"{who} rewound {self.table.name(subject)}, undoing it"
-        self.rows.append(Row(text, self._details(text, _Moment(subject, "", before))))
+        head = f"{who} rewound {self.table.name(subject)}, undoing it"
+        self.moment = _Moment(subject, head, replace(before, stats={}))
+        self.close()
 
     def _facts(self, inside: Iterable[Any]) -> list[Fact]:
         facts: list[Fact] = []
@@ -243,6 +253,8 @@ class _Story:
                 facts += self._chose(packet)
             else:
                 facts += self.table.apply(packet)
+                if isinstance(packet, packets.CreateGame):
+                    self.opened = self.opened or self._mulligan_over()
                 if isinstance(packet, packets.TagChange):
                     self._progress(packet)
         return facts
@@ -275,8 +287,7 @@ class _Story:
                 self._turn()
                 self.opened = True  # Some modes have no mulligan.
         elif packet.tag == GameTag.MULLIGAN_STATE and not self.opened:
-            states = [p.tag(GameTag.MULLIGAN_STATE) for p in table.players.values()]
-            if states == [Mulligan.DONE, Mulligan.DONE]:
+            if self._mulligan_over():
                 self.opened = True
                 self._opening()
         elif packet.tag == GameTag.PLAYSTATE:
@@ -285,6 +296,10 @@ class _Story:
                 self.conceded = player.id == table.players[True].id
             elif player.id == table.players[True].id:
                 self._finish(packet.value)
+
+    def _mulligan_over(self) -> bool:
+        players = self.table.players.values()
+        return all(p.tag(GameTag.MULLIGAN_STATE) == Mulligan.DONE for p in players)
 
     # Writing rows
 
@@ -401,15 +416,15 @@ class _Story:
         target = table.fact("damage", table.entity(defender))
         who = _whose(table.fact("damage", moment.subject))
         # A hero never strikes back, so a trap did any damage to the attacker.
-        face = target.is_hero and dealt
-        said = (defender,) if face else (attacker, defender)
+        said = (defender,) if target.is_hero else (attacker, defender)
         moment.facts = [
             fact
             for fact in moment.facts
             if fact.kind != "damage" or fact.entity not in said
         ]
-        if face:
-            return f"{who} hit {_whose(target)} for {dealt}", []
+        if target.is_hero:
+            hit = f"hit {_whose(target)} for {dealt}"
+            return f"{who} {hit if dealt else f'attacked {_whose(target)}'}", []
         blows = [f"{dealt} damage dealt"] if dealt else []
         blows += [f"{taken} taken"] if taken else []
         return f"{who} attacked {_whose(target)}", blows
@@ -454,6 +469,7 @@ class _Story:
                 others.insert(0, target)
             hero_attacks = moment.attack and subject.type == CardType.HERO
             acting = [] if hero_attacks else [subject]
+            acting += [moment.option] if moment.option is not None else []
             lines += self._cards([*acting, *map(self._entity, given)])
             involved = self._cards(others)
             involved = [line for line in involved if line not in lines]
@@ -467,6 +483,7 @@ class _Story:
             lines.append(f"{who} {verb} {table.life(mine)}.")
             if table.players[mine].tag(GameTag.CURRENT_PLAYER):
                 full = player.tag(GameTag.RESOURCES)
+                full += player.tag(GameTag.TEMP_RESOURCES)
                 lines.append(f"{table.mana_left(mine)} of {full} mana left.")
             weapons = table.in_zone(mine, Zone.PLAY, CardType.WEAPON)
             for weapon in weapons:
@@ -525,13 +542,19 @@ def _count(number: int, noun: str) -> str:
 
 
 def _tidy(facts: list[Fact]) -> list[Fact]:
-    """Drop the second telling of a card you chose and then took."""
-    chosen = Counter(fact.name for fact in facts if fact.kind == "chose")
-    kept = []
+    """Tell a card you chose and then took once, by how you took it.
+
+    A chosen card doesn't always reach your hand. Some only go on top of your
+    deck, so those stay as "chose".
+    """
+    kept: list[Fact] = []
     for fact in facts:
-        if fact.kind in ("got", "drew") and fact.mine and chosen[fact.name]:
-            chosen[fact.name] -= 1
-            continue
+        if fact.kind in ("got", "drew") and fact.mine:
+            chosen = [f for f in kept if f.kind == "chose" and f.name == fact.name]
+            if chosen:
+                at = kept.index(chosen[0])
+                kept[at] = replace(fact, others=chosen[0].others)
+                continue
         kept.append(fact)
     return kept
 
@@ -555,7 +578,7 @@ def _phrases(facts: list[Fact], damaged: set[int]) -> list[str]:
             fact = replace(fact, amount=totals[fact.kind, fact.entity])
             # Armor is said as "you gained", so it can't share a phrase.
             key = (fact.kind, fact.amount, fact.kind == "armor" and fact.mine)
-        elif fact.kind in ("chose", "transformed", "mana"):
+        elif fact.kind in ("chose", "transformed", "mana") or fact.others:
             key = (fact.kind, fact.entity)
         elif fact.kind in ("died", "destroyed", "returned", "shield", "triggered"):
             key = (fact.kind,)
@@ -589,9 +612,6 @@ def _phrase(group: list[Fact], damaged: set[int]) -> str:
             return f"{_targets(group)} lost divine shield"
         case "returned":
             return f"{_targets(group)} returned to hand"
-        case "chose":
-            over = f" over {_listed(first.others)}" if first.others else ""
-            return f"you chose {first.name}{over}"
         case "transformed":
             return f"{_whose(first)} became {last.others[0]}"
         case "mana":
@@ -617,7 +637,8 @@ def _phrase(group: list[Fact], damaged: set[int]) -> str:
         case "stole":
             return f"{you} took {names}"
         case _:
-            return f"{you} {first.kind} {names}"
+            over = f" over {_listed(first.others)}" if first.others else ""
+            return f"{you} {first.kind} {names}{over}"
 
 
 def _side(mine: bool) -> str:

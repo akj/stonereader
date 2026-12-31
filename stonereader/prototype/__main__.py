@@ -13,8 +13,9 @@ from stonereader.services._logging_config import configure_logging
 
 def _load() -> Iterator[Game]:
     install = detect_install()
-    if install is not None:
-        yield from load_games(install / "Logs", load_cards())
+    if install is None:
+        raise FileNotFoundError("Hearthstone isn't in Program Files")
+    yield from load_games(install / "Logs", load_cards())
 
 
 def main() -> None:

@@ -123,6 +123,22 @@ def test_a_rewind_puts_the_table_back(tmp_path: Path) -> None:
     assert tables[0][1:3] == tables[1][1:3]
 
 
+def test_a_chosen_card_says_where_it_went(tmp_path: Path) -> None:
+    [game] = play(tmp_path, WIN)
+    texts = [row.text for row in game.rows]
+
+    assert (
+        "You played Nightmare Lord Xavius: you drew Odyn, Prime Designate over "
+        "Sir Finley, Sea Guide and Igneous Lavagorger"
+    ) in texts
+    # Dredging only puts the card on top of the deck.
+    assert (
+        "You played Igneous Lavagorger: you chose The Ceaseless Expanse over "
+        "Sir Finley, Sea Guide and For Glory!, you gained 100 armor. "
+        "You have 13 health and 100 armor"
+    ) in texts
+
+
 def test_a_trap_that_hurts_the_attacker_is_told(tmp_path: Path) -> None:
     hit = re.search(r"(D \S+ \S+ - +)META_DATA - Meta=DAMAGE Data=2 .*\n", WIN)
     assert hit is not None
@@ -190,8 +206,10 @@ def test_a_reconnect_continues_the_same_game(tmp_path: Path) -> None:
 
     [game] = play(tmp_path, f"{opening}\n{WIN}")
 
+    texts = [row.text for row in game.rows]
     assert game.title.startswith("Won against Death Knight")
-    assert [row.text for row in game.rows].count("Reconnected") == 1
+    assert texts.count("Reconnected") == 1
+    assert texts[-1] == "You won"
 
 
 class _Response(io.BytesIO):
