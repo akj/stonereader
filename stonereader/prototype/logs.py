@@ -35,10 +35,21 @@ _GAME_STARTS = re.compile(
     rb"^D (\S+) GameState\.DebugPrintPower\(\) - +CREATE_GAME", re.MULTILINE
 )
 _SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
-_QUEUED = re.compile(
-    r"^I (\S+) Finding Game With Deck:\s*^I \S+ ### (.+?)\s*$", re.MULTILINE
+# A deck is listed when you log in, edit it or queue with it.
+_DECK = re.compile(
+    r"^I (\S+) (Finding Game With Deck:\s*^I \S+ )?### (.+?)\s*"
+    r"^I \S+ # Deck ID: (\d+)\s*^I \S+ (\S+)",
+    re.MULTILINE,
 )
 _DAMAGED = (gzip.BadGzipFile, EOFError, zlib.error)
+
+
+@dataclass(frozen=True)
+class Deck:
+    """A deck's name, and the code Hearthstone has for its cards."""
+
+    name: str
+    code: str
 
 
 @dataclass(frozen=True)
@@ -46,7 +57,7 @@ class GameLog:
     """One game's packets, and what the log says around them."""
 
     started: datetime
-    deck: str
+    deck: Deck | None
     trees: tuple[Any, ...]
     game_type: int
     format_type: int
@@ -58,8 +69,18 @@ class _Stretch:
 
     at: datetime
     seed: bytes
-    deck: str
+    deck: Deck | None
     log: bytes
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """A deck as Hearthstone listed it at one moment."""
+
+    at: datetime
+    queued: bool
+    number: str
+    deck: Deck
 
 
 def sessions(folder: Path) -> list[Path]:
@@ -119,6 +140,31 @@ def games(saved_dir: Path) -> Iterator[GameLog]:
         yield _read([*again][::-1])
 
 
+def decks(saved_dir: Path) -> list[tuple[Deck, datetime | None]]:
+    """Return the decks Hearthstone has now, and when each was last played.
+
+    The last one played comes first, and any never seen played come last.
+    """
+    current: dict[str, Deck] = {}
+    played: dict[str, datetime] = {}
+    for session in sessions(saved_dir):
+        found = _listed(session)
+        current = current or {listed.number: listed.deck for listed in found}
+        for listed in reversed(found):
+            if listed.queued:
+                played.setdefault(listed.number, listed.at)
+    # Two decks can share a name and every card.
+    last: dict[Deck, datetime] = {}
+    for number, deck in current.items():
+        at = played.get(number, datetime.min)
+        last[deck] = max(at, last.get(deck, at))
+    ordered = sorted(last, key=lambda deck: deck.name)
+    ordered.sort(key=lambda deck: last[deck], reverse=True)
+    return [
+        (deck, None if last[deck] == datetime.min else last[deck]) for deck in ordered
+    ]
+
+
 def _stretches(session: Path) -> Iterator[_Stretch]:
     """Yield a session's games and reconnects, newest first."""
     began = datetime.strptime(session.name, _SESSION)
@@ -129,19 +175,20 @@ def _stretches(session: Path) -> Iterator[_Stretch]:
     except (OSError, *_DAMAGED):
         # A game without a log is listed as unreadable, which says what's gone.
         logger.exception("could not read %s", session)
-        yield _Stretch(began, session.name.encode(), deck="", log=b"")
+        yield _Stretch(began, session.name.encode(), deck=None, log=b"")
         return
     found = list(_GAME_STARTS.finditer(log))
     times = _dated(began, [match[1].decode("utf-8", "replace") for match in found])
-    queued = _queued_decks(session, began)
+    queued = [listed for listed in _listed(session) if listed.queued]
     end = len(log)
     for number in reversed(range(len(found))):
         start, at = found[number].start(), times[number]
         # A game's deck was queued since the one before it began.
         previous = times[number - 1] if number else began
-        deck = next((name for t, name in reversed(queued) if previous <= t <= at), "")
+        decks = [each.deck for each in queued if previous <= each.at <= at]
         match = _SEED.search(log, start, min(end, start + 4096))
         seed = match[1] if match else f"{session.name} {number}".encode()
+        deck = decks[-1] if decks else None
         yield _Stretch(at, seed, deck, log[start:end])
         end = start
 
@@ -181,14 +228,19 @@ def _read_line(parser: LogParser, line: str) -> None:
         logger.debug("skipped a log line: %s", exc)
 
 
-def _queued_decks(session: Path, began: datetime) -> list[tuple[datetime, str]]:
+def _listed(session: Path) -> list[_Listed]:
+    """Return every deck a session listed, in order, repeats included."""
     try:
+        began = datetime.strptime(session.name, _SESSION)
         text = _unpack(session / "Decks.log.gz").decode("utf-8", "replace")
-    except (OSError, *_DAMAGED):
+    except (ValueError, OSError, *_DAMAGED):
         return []
-    found = _QUEUED.findall(text)
-    times = _dated(began, [stamp for stamp, _ in found])
-    return [(at, name) for at, (_, name) in zip(times, found, strict=True)]
+    found = list(_DECK.finditer(text))
+    times = _dated(began, [match[1] for match in found])
+    return [
+        _Listed(at, bool(match[2]), number=match[4], deck=Deck(match[3], match[5]))
+        for at, match in zip(times, found, strict=True)
+    ]
 
 
 def _dated(began: datetime, stamps: list[str]) -> list[datetime]:

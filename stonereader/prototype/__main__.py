@@ -1,31 +1,37 @@
 """Entry point for ``python -m stonereader.prototype``."""
 
 import sys
-from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 
 import wx
 
 from stonereader.prototype.cards import load_cards
-from stonereader.prototype.games import Game, load_games, save_games
-from stonereader.prototype.story import Row
-from stonereader.prototype.window import GamesFrame, show_running
+from stonereader.prototype.decks import load_decks
+from stonereader.prototype.games import load_games, save_logs
+from stonereader.prototype.pages import notice
+from stonereader.prototype.window import Library, MainFrame, show_running
 from stonereader.services._hs_install import detect_install
 from stonereader.services._logging_config import configure_logging
 
 SAVED_DIR = Path.home() / ".stonereader" / "games"
 
 
-def _load() -> Iterator[Game]:
+def _load() -> Library:
     install = detect_install()
     if install is None or not (install / "Logs").is_dir():
         text = (
             "Hearthstone has no logs in Program Files, so there's nothing new to save"
         )
-        yield Game(text, [Row(text, text)])
+        problems = [notice(text)]
     else:
-        yield from save_games(install / "Logs", SAVED_DIR)
-    yield from load_games(SAVED_DIR, load_cards())
+        problems = save_logs(install / "Logs", SAVED_DIR)
+    cards = load_cards()
+    return Library(
+        decks=load_decks(SAVED_DIR, cards),
+        cards=cards,
+        games=chain(problems, load_games(SAVED_DIR, cards)),
+    )
 
 
 def main() -> None:
@@ -42,7 +48,7 @@ def main() -> None:
     if only.IsAnotherRunning():
         show_running()
         return
-    GamesFrame(_load).Show()
+    MainFrame(_load).Show()
     app.MainLoop()
 
 

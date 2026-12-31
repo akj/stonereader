@@ -5,16 +5,20 @@ from __future__ import annotations
 import gzip
 import json
 import logging
+import re
 import time
+import unicodedata
 import urllib.request
 from collections.abc import Mapping
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 from hearthstone.enums import GameTag, Zone
 
-from stonereader.models.card import CARD_CLASS_NAMES, card_text
+from stonereader.models.card import CARD_CLASS_NAMES, card_text, set_name
 from stonereader.prototype.files import write
+from stonereader.prototype.pages import Row
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,19 @@ class Cards:
 
     def __init__(self, cards: list[dict[str, Any]]) -> None:
         self._cards = {card["id"]: card for card in cards}
+        self._ids = {card["dbfId"]: card["id"] for card in cards if "dbfId" in card}
+
+    def __bool__(self) -> bool:
+        return bool(self._cards)
+
+    def id(self, number: int) -> str:
+        """Return the id of a card in a deck code, or "" when it's unknown."""
+        return self._ids.get(number, "")
+
+    def cost(self, card_id: str) -> int | None:
+        """Return a card's cost, or None if it's new or its cost varies."""
+        card = self._cards.get(card_id, {})
+        return None if card.get("hideCost") else card.get("cost")
 
     def name(self, card_id: str) -> str:
         card = self._cards.get(card_id, {})
@@ -40,6 +57,46 @@ class Cards:
         """Return a hero's class, such as "Death Knight"."""
         card_class = self._cards.get(card_id, {}).get("cardClass", "")
         return CARD_CLASS_NAMES.get(card_class, "unknown class")
+
+    def search(self, words: str) -> list[Row]:
+        """Return the cards that have every word, names that fit best first."""
+        spelled = _spelled(words)
+        if not re.search(r"\w", spelled):
+            return []
+        sought = [f" {word}" for word in spelled.split()]
+        whole = spelled.replace(" ", "")
+        found = [
+            (name != whole, not name.startswith(whole), whole not in name, name, row)
+            for name, starts, everything, row in self._playable
+            # You can't hear where a name has a space or a hyphen.
+            if all(word in everything for word in sought) or f" {whole}" in starts
+        ]
+        return [row for *_, row in sorted(found, key=lambda each: each[:-1])]
+
+    @cached_property
+    def _playable(self) -> list[tuple[str, str, str, Row]]:
+        """Return each card you can put in a deck or buy in Battlegrounds once.
+
+        Each comes with its name run together, its name run together from each
+        word on, and every word it can be found by.
+        """
+        # Printings that read the same are one card, from every set they're in.
+        printed: dict[str, list[dict[str, Any]]] = {}
+        for card_id, card in self._cards.items():
+            if _is_playable(card):
+                printed.setdefault(self.describe(card_id, {}), []).append(card)
+        playable = []
+        for line, cards in printed.items():
+            belongs = _belongs(cards)
+            details = [line, f"{belongs}."]
+            if flavor := cards[0].get("flavor"):
+                details.append(card_text(flavor, []))
+            name = _spelled(self.name(cards[0]["id"])).split()
+            starts = "".join(f" {''.join(name[n:])}" for n in range(len(name)))
+            everything = f" {_spelled(f'{line} {belongs}')}"
+            row = Row(line, "\n".join(details))
+            playable.append(("".join(name), starts, everything, row))
+        return playable
 
     def describe(self, card_id: str, tags: Mapping[int, int]) -> str:
         """Return a card as one line: name, cost or tier, stats, kind and text.
@@ -84,6 +141,52 @@ class Cards:
         )
         text = card_text(template, data)
         return ", ".join(filter(None, parts)) + "." + (f" {text}" if text else "")
+
+
+def _is_playable(card: dict[str, Any]) -> bool:
+    if card.get("isBattlegroundsPoolMinion") or card.get("isBattlegroundsPoolSpell"):
+        return True
+    # A hero without a cost is only a portrait. The Classic format's copies of
+    # old cards went away with it, and a set without a name is hidden.
+    return bool(
+        card.get("collectible")
+        and "cost" in card
+        and card["set"] != "VANILLA"
+        and set_name(card["set"])
+    )
+
+
+def _belongs(cards: list[dict[str, Any]]) -> str:
+    """Say which class, sets and rarity the printings of a card are."""
+    if cards[0]["set"] == "BATTLEGROUNDS":
+        return "Battlegrounds"  # Its minions have a class, but only for looks.
+    classes = cards[0].get("classes") or [cards[0].get("cardClass", "")]
+    parts = [
+        [CARD_CLASS_NAMES.get(each) or "unknown class" for each in classes],
+        [set_name(card["set"]) for card in cards],
+        [card.get("rarity", "").capitalize() for card in cards],
+    ]
+    return ", ".join(filter(None, map(_and, parts)))
+
+
+def _and(names: list[str]) -> str:
+    """Join different names: "Druid, Rogue and Shaman"."""
+    different = [*dict.fromkeys(filter(None, names))]
+    return " and ".join(filter(None, [", ".join(different[:-1]), *different[-1:]]))
+
+
+def _spelled(text: str) -> str:
+    """Return text the way it's looked up, however someone who heard it types it.
+
+    Accents, apostrophes, full stops and hyphens don't count. "3 mana" is a cost.
+    """
+    text = unicodedata.normalize("NFKD", text.lower())
+    text = re.sub(r"[\u0300-\u036f'’.]", "", text)
+    text = re.sub(r"(?<=\w)-(?=\w)", " ", text)
+    # Keep the word by itself too, so "refresh mana" finds "Refresh 2 Mana".
+    text = re.sub(r"(\d+) (mana|gold)\b", r"\1\2 \2", text)
+    text = re.sub(r"\btier (\d+)", r"tier\1 tier", text)
+    return " ".join(re.findall(r"[\w/+-]+", text))
 
 
 def load_cards(path: Path = CACHE_PATH) -> Cards:

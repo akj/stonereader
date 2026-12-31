@@ -1,24 +1,24 @@
-"""Turns the logged games into what the window shows: a title and its rows."""
+"""Turns the logged games into pages for the window."""
 
 from __future__ import annotations
 
 import logging
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
 
-from hearthstone.enums import FormatType, GameTag, GameType, PlayState, Zone
+from hearthstone.enums import GameTag, GameType, PlayState, Zone
 from hslog import packets
 from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.logs import GameLog, games, save, sessions
-from stonereader.prototype.story import Row, tell
+from stonereader.prototype.pages import Page, Row, notice
+from stonereader.prototype.story import tell
 from stonereader.prototype.table import Table
-from stonereader.prototype.wording import count
+from stonereader.prototype.wording import FORMATS, count, day
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +33,6 @@ _MODES: dict[int, str] = {
 }
 _BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
 _DUOS = {mode for mode in _BATTLEGROUNDS if "DUO" in mode.name}
-_FORMATS: dict[int, str] = {
-    FormatType.FT_WILD: "Wild",
-    FormatType.FT_STANDARD: "Standard",
-    FormatType.FT_CLASSIC: "Classic",
-    FormatType.FT_TWIST: "Twist",
-}
 _RESULTS: dict[int, str] = {
     PlayState.WON: "Won",
     PlayState.LOST: "Lost",
@@ -46,18 +40,14 @@ _RESULTS: dict[int, str] = {
 }
 
 
-@dataclass(frozen=True)
-class Game:
-    """A game as the window lists it."""
-
-    title: str
-    rows: list[Row]
+# You can log in, which lists your decks, without playing a game.
+_LOGS = ("Power.log", "Decks.log")
 
 
-def save_games(logs_dir: Path, saved_dir: Path) -> list[Game]:
-    """Save every game Hearthstone still has a log for.
+def save_logs(logs_dir: Path, saved_dir: Path) -> list[Page]:
+    """Save every game and deck list Hearthstone still has a log for.
 
-    What couldn't be saved comes back as games to list, so it isn't lost quietly.
+    What couldn't be saved comes back as pages to list, so it isn't lost quietly.
     """
     problems: list[str] = []
     try:
@@ -67,37 +57,37 @@ def save_games(logs_dir: Path, saved_dir: Path) -> list[Game]:
         found = []
         problems.append(f"StoneReader could not look for new games: {exc}")
     for session in found:
-        for name in ("Power.log", "Decks.log"):
+        for name in _LOGS:
             try:
                 save(session / name, saved_dir / session.name / f"{name}.gz")
             except OSError as exc:
                 logger.exception("could not save %s from %s", name, session)
                 problems.append(f"StoneReader could not save {session.name}: {exc}")
-    return [Game(text, [Row(text, text)]) for text in problems]
+    return [notice(text) for text in problems]
 
 
-def load_games(saved_dir: Path, cards: Cards) -> Iterator[Game]:
+def load_games(saved_dir: Path, cards: Cards) -> Iterator[Page]:
     """Yield every saved game, newest first."""
     for log in games(saved_dir):
         yield _read_or_explain(log, cards)
 
 
-def _read_or_explain(log: GameLog, cards: Cards) -> Game:
+def _read_or_explain(log: GameLog, cards: Cards) -> Page:
     """Keep one unreadable game from hiding the rest."""
     try:
         return read_game(log, cards)
     except Exception as exc:
         logger.exception("could not read the game from %s", log.started)
         text = f"StoneReader could not read this game: {exc!r}"
-        return Game(f"Unreadable game, {_when(log)}", [Row(text, text)])
+        return notice(text, f"Unreadable game, {_when(log)}")
 
 
-def read_game(log: GameLog, cards: Cards) -> Game:
+def read_game(log: GameLog, cards: Cards) -> Page:
     """Tell one game, whatever its mode."""
     when = _when(log)
     if log.game_type in _DUOS:
         text = "Battlegrounds Duos replays aren't readable yet."
-        return Game(f"Battlegrounds Duos, {when}", [Row(text, text)])
+        return notice(text, f"Battlegrounds Duos, {when}")
     if not log.trees:
         raise ValueError("its log can't be read")
     table = Table(cards, _me(log))
@@ -110,7 +100,7 @@ def read_game(log: GameLog, cards: Cards) -> Game:
             "Battlegrounds",
             when,
         ]
-        return Game(", ".join(parts), rows)
+        return Page(", ".join(parts), rows)
     rows = tell(log.trees, table)
     if not rows:
         text = "Hearthstone's log has no plays for this game."
@@ -119,15 +109,15 @@ def read_game(log: GameLog, cards: Cards) -> Game:
     turns = table.players[True].tag(GameTag.TURN)
     mode = _MODES.get(log.game_type, "Other mode")
     if log.game_type in (GameType.GT_RANKED, GameType.GT_CASUAL):
-        mode = f"{mode} {_FORMATS.get(log.format_type, '')}".strip()
+        mode = f"{mode} {FORMATS.get(log.format_type, '')}".strip()
     parts = [
         f"{result} against {table.classes[False]}",
-        log.deck or table.classes[True],
+        log.deck.name if log.deck else table.classes[True],
         count(turns, "turn"),
         mode,
         when,
     ]
-    return Game(", ".join(parts), rows)
+    return Page(", ".join(parts), rows)
 
 
 def _me(log: GameLog) -> int:
@@ -151,4 +141,4 @@ def _me(log: GameLog) -> int:
 
 def _when(log: GameLog) -> str:
     at = log.started
-    return f"{at:%B} {at.day}, {at.hour % 12 or 12}:{at:%M %p}"
+    return f"{day(at)}, {at.hour % 12 or 12}:{at:%M %p}"

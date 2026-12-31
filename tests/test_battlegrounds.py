@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.games import Game, load_games, save_games
+from stonereader.prototype.games import load_games, save_logs
+from stonereader.prototype.pages import Page
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 LOG = gzip.decompress((FIXTURES / "battlegrounds.log.gz").read_bytes()).decode()
@@ -18,12 +19,12 @@ CARDS = Cards(
 )
 
 
-def play(tmp_path: Path, log: str = LOG) -> Game:
+def play(tmp_path: Path, log: str = LOG) -> Page:
     session = tmp_path / "Hearthstone_2026_01_02_00_30_00"
     session.mkdir()
     (session / "Power.log").write_text(log, encoding="utf-8")
     saved = tmp_path / "saved"
-    assert save_games(tmp_path, saved) == []
+    assert save_logs(tmp_path, saved) == []
     [game] = load_games(saved, CARDS)
     return game
 
