@@ -251,13 +251,14 @@ def test_a_log_that_lost_games_leaves_the_saved_ones_and_says_so(
 ) -> None:
     games = play(tmp_path, REWIND + WIN)
     log = tmp_path / "Hearthstone_2026_01_02_21_00_00" / "Power.log"
-    log.write_text(WIN, encoding="utf-8")
+    # It has grown past the copy since.
+    log.write_text(WIN + WIN + WIN, encoding="utf-8")
 
     [problem] = save_games(tmp_path, tmp_path / "saved")
 
     assert problem.title == (
-        "StoneReader could not save the games in Hearthstone_2026_01_02_21_00_00: "
-        "Hearthstone's Power.log is shorter than the saved copy"
+        "StoneReader could not save Hearthstone_2026_01_02_21_00_00: "
+        "Hearthstone's Power.log no longer has all that was saved"
     )
     assert list(load_games(tmp_path / "saved", CARDS)) == games
 

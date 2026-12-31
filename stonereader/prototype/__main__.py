@@ -18,8 +18,10 @@ SAVED_DIR = Path.home() / ".stonereader" / "games"
 
 def _load() -> Iterator[Game]:
     install = detect_install()
-    if install is None:
-        text = "Hearthstone isn't in Program Files, so new games can't be saved"
+    if install is None or not (install / "Logs").is_dir():
+        text = (
+            "Hearthstone has no logs in Program Files, so there's nothing new to save"
+        )
         yield Game(text, [Row(text, text)])
     else:
         yield from save_games(install / "Logs", SAVED_DIR)
@@ -32,8 +34,9 @@ def main() -> None:
     sys.setswitchinterval(0.0002)
     configure_logging()
     app = wx.App()
-    # Two at once could save over each other. Each user's folder gets one.
-    only = wx.SingleInstanceChecker(SAVED_DIR.as_posix())
+    # Two at once could save over each other. Each user's folder gets one,
+    # whatever its capitals.
+    only = wx.SingleInstanceChecker(SAVED_DIR.as_posix().lower())
     if only.IsAnotherRunning():
         show_running()
         return

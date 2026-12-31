@@ -64,36 +64,34 @@ class _Stretch:
 def sessions(folder: Path, log: str = "Power.log") -> list[Path]:
     """Return the session folders that recorded a game, newest first."""
     return sorted(
-        (path.parent for path in folder.glob(f"Hearthstone_*/{log}")),
+        (path.parent for path in folder.glob(f"Hearthstone_[0-9]*/{log}")),
         key=lambda session: session.name,
         reverse=True,
     )
 
 
-def save(session: Path, saved_dir: Path) -> None:
-    """Keep a copy of what a session's logs say, if they say more than it does."""
-    for name in ("Power.log", "Decks.log"):
-        copy = saved_dir / session.name / f"{name}.gz"
-        try:
-            with (session / name).open("rb") as lines:
-                now = b"".join(
-                    [
-                        line
-                        for line in lines
-                        # Power.log repeats each packet once it's on screen.
-                        if name != "Power.log" or b"GameState." in line[:40]
-                    ]
-                )
-        except FileNotFoundError:  # Not every session logs decks.
-            continue
-        try:
-            saved = _unpack(copy)
-        except (FileNotFoundError, *_DAMAGED):
-            saved = b""
-        if len(now) < len(saved):
-            raise OSError(f"Hearthstone's {name} is shorter than the saved copy")
-        if now != saved:
-            write(copy, gzip.compress(now, compresslevel=6))
+def save(log: Path, copy: Path) -> None:
+    """Add to the copy whatever a log says that it doesn't yet."""
+    try:
+        with log.open("rb") as lines:
+            now = b"".join(
+                [
+                    line
+                    for line in lines
+                    # Power.log repeats each packet once it's on screen.
+                    if log.name != "Power.log" or b"GameState." in line[:40]
+                ]
+            )
+    except FileNotFoundError:  # Not every session logs decks.
+        return
+    try:
+        saved = _unpack(copy)
+    except (FileNotFoundError, *_DAMAGED):
+        saved = b""
+    if not now.startswith(saved):
+        raise OSError(f"Hearthstone's {log.name} no longer has all that was saved")
+    if now != saved:
+        write(copy, gzip.compress(now, compresslevel=6))
 
 
 def games(saved_dir: Path) -> Iterator[GameLog]:
@@ -197,4 +195,7 @@ def _dated(began: datetime, stamps: list[str]) -> list[datetime]:
 
 
 def _unpack(path: Path) -> bytes:
-    return gzip.decompress(path.read_bytes())
+    packed = path.read_bytes()
+    if not packed:  # gzip would call this an empty log.
+        raise EOFError(f"{path} is empty")
+    return gzip.decompress(packed)

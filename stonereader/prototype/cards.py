@@ -110,8 +110,8 @@ def load_cards(path: Path = CACHE_PATH) -> Cards:
 
 def _cached(path: Path) -> list[dict[str, Any]]:
     try:
-        return json.loads(path.read_bytes())
-    except (FileNotFoundError, ValueError):
+        return [card for card in json.loads(path.read_bytes()) if "id" in card]
+    except (FileNotFoundError, TypeError, ValueError):
         return []
 
 
