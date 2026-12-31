@@ -22,12 +22,14 @@ uv run python -m stonereader.prototype
 
 - In the games list, Enter opens a game and F5 reads the logs again.
 - In a game, Up and Down move by play, and Page Up and Page Down move by turn.
+  In Battlegrounds they move by round and fight.
 - Tab moves to the details of the selected play: card text, both boards and
-  your hand. Escape goes back to the games list.
+  your hand. A Battlegrounds fight has every attack there, and a round has the
+  leaderboard. Escape goes back to the games list.
 
 Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
-downloaded once a day at most. Battlegrounds games are listed but can't be read
-yet. Nothing is saved, so a game disappears when Hearthstone deletes its log.
+downloaded once a day at most. Battlegrounds Duos games are listed but can't be
+read yet. Nothing is saved, so a game disappears when Hearthstone deletes its log.
 
 ## Audio integration smoke test
 
