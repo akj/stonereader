@@ -51,7 +51,7 @@ _STANDALONE_NUMBER = re.compile(r"(?<![\d/])\d+(?![\d/])")
 _LARGEST_COUNT = 999
 
 
-def _card_text(template: str, script_data: Sequence[Optional[int]]) -> str:
+def card_text(template: str, script_data: Sequence[Optional[int]]) -> str:
     """Return card text as the collection shows it, with every marker resolved.
 
     Hearthstone card text is a template: "[x]" marks manual line breaks, "_" is
@@ -241,7 +241,7 @@ class Card:
             cost=cardxml_card.cost or 0,
             attack=cardxml_card.atk if cardxml_card.atk else None,
             health=cardxml_card.health if cardxml_card.health else None,
-            text=_card_text(cardxml_card.description or "", script_data),
+            text=card_text(cardxml_card.description or "", script_data),
             rarity=cardxml_card.rarity.name if cardxml_card.rarity else "COMMON",
             card_class=(
                 cardxml_card.card_class.name if cardxml_card.card_class else "NEUTRAL"

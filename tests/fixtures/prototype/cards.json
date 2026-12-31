@@ -1,0 +1,1397 @@
+[
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 10,
+"id": "AV_108",
+"name": "Shield Shatter",
+"rarity": "RARE",
+"set": "ALTERAC_VALLEY",
+"spellSchool": "FROST",
+"text": "[x]Deal $5 damage to all\nminions. Costs (1) less\nfor each Armor you have.",
+"type": "SPELL"
+},
+{
+"attack": 7,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 10,
+"elite": true,
+"health": 5,
+"id": "BE_009",
+"name": "Mastermind Yogg-Saron",
+"rarity": "LEGENDARY",
+"set": "BE",
+"text": "<b>Old God.</b> <b>Battlecry:</b> End your turn. Yogg-Saron takes\nan extra turn for you. <i>(Once per game)</i>",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"elite": true,
+"hideCost": true,
+"id": "BE_009t1",
+"name": "Brain of Yogg-Saron",
+"set": "BE",
+"text": "Your next spell this turn casts twice.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"elite": true,
+"hideCost": true,
+"id": "BE_009t2",
+"name": "Madness of Yogg-Saron",
+"set": "BE",
+"text": "Deal 10 damage.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"elite": true,
+"hideCost": true,
+"id": "BE_009t3",
+"name": "Ascent of Yogg-Saron",
+"set": "BE",
+"text": "Transform spells in your hand into ones that cost (3) more. <i>(They keep their original Cost.)</i>",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"elite": true,
+"hideCost": true,
+"id": "BE_009t4",
+"name": "Domain of Yogg-Saron",
+"set": "BE",
+"text": "Draw 5 spells.",
+"type": "SPELL"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 2,
+"health": 2,
+"id": "BE_298",
+"name": "Scion of Insight",
+"rarity": "RARE",
+"set": "BE",
+"text": "[x]<b>Battlecry:</b> <b>Discover</b> a Blood,\nFrost or Unholy card. Gain\n<b>Lifesteal</b>, <b>Reborn</b> or <b>Rush</b>\nbased on your choice.",
+"type": "MINION"
+},
+{
+"attack": 6,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 8,
+"health": 6,
+"id": "BE_733",
+"name": "Titanic Thrasher",
+"rarity": "COMMON",
+"set": "BE",
+"text": "<b>Rush</b>, <b>Windfury</b>\nCosts (1) less for each enemy minion.",
+"type": "MINION"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 1,
+"id": "BOT_054",
+"name": "Biology Project",
+"rarity": "COMMON",
+"set": "BOOMSDAY",
+"spellSchool": "NATURE",
+"text": "Each player gains 2 Mana Crystals.",
+"type": "SPELL"
+},
+{
+"attack": 3,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 3,
+"health": 3,
+"id": "CATA_161",
+"name": "Gruesome Nightmare",
+"race": "BEAST",
+"races": [
+"BEAST"
+],
+"rarity": "EPIC",
+"set": "CATACLYSM",
+"targetingArrowText": "Choose a minion in your hand or battlefield.",
+"text": "<b>Battlecry:</b> Give a minion in your hand or battlefield Attack equal to this minion's Attack.",
+"type": "MINION"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"id": "CATA_161e",
+"name": "Nightmarish",
+"set": "CATACLYSM",
+"text": "Increased Attack.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 3,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 2,
+"health": 1,
+"id": "CATA_464",
+"name": "Blackwing Experiment",
+"race": "DRAGON",
+"races": [
+"UNDEAD",
+"DRAGON"
+],
+"rarity": "RARE",
+"runeCost": {
+"blood": 0,
+"frost": 1,
+"unholy": 0
+},
+"set": "CATACLYSM",
+"text": "[x]<b>Deathrattle:</b> Get a\n2-Cost spell that deals\nthis minion's Attack\ndamage.",
+"type": "MINION"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 0,
+"id": "CORE_EX1_145",
+"name": "Preparation",
+"rarity": "EPIC",
+"set": "CORE",
+"text": "The next spell you cast this turn costs (2) less.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "CORE_EX1_606",
+"name": "Shield Block",
+"rarity": "COMMON",
+"set": "CORE",
+"text": "Gain 5 Armor.\nDraw a card.",
+"type": "SPELL"
+},
+{
+"attack": 1,
+"cardClass": "ROGUE",
+"cost": 1,
+"durability": 0,
+"health": 2,
+"id": "CS2_082",
+"name": "Wicked Knife",
+"rarity": "FREE",
+"set": "LEGACY",
+"type": "WEAPON"
+},
+{
+"cardClass": "WARRIOR",
+"cost": 2,
+"id": "CS2_102_H3",
+"name": "Armor Up!",
+"rarity": "FREE",
+"set": "LEGACY",
+"text": "<b>Hero Power</b>\nGain $d2 Armor.",
+"type": "HERO_POWER"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 1,
+"id": "DAL_010",
+"name": "Togwaggle's Scheme",
+"rarity": "RARE",
+"set": "DALARAN",
+"text": "Choose a minion. Shuffle 1 copy of it into your deck.\n<i>(Upgrades each turn!)</i>",
+"type": "SPELL"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 2,
+"id": "DED_002",
+"isMiniSet": true,
+"name": "Moonlit Guidance",
+"rarity": "RARE",
+"set": "STORMWIND",
+"spellSchool": "ARCANE",
+"text": "[x]<b>Discover</b> a copy of\na card in your deck.\nIf you play it this turn,\ndraw the original.",
+"type": "SPELL"
+},
+{
+"cardClass": "DRUID",
+"id": "DED_002e",
+"isMiniSet": true,
+"name": "Path of the Moon",
+"set": "STORMWIND",
+"text": "If played this turn, draw the original copy.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 2,
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 2,
+"health": 1,
+"id": "DED_003",
+"isMiniSet": true,
+"name": "Jerry Rig Carpenter",
+"race": "PIRATE",
+"races": [
+"PIRATE"
+],
+"rarity": "RARE",
+"set": "STORMWIND",
+"text": "<b>Battlecry:</b> Draw a <b>Choose One</b> spell and split it.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"classes": [
+"SHAMAN",
+"WARRIOR"
+],
+"collectible": true,
+"cost": 4,
+"id": "DEEP_010",
+"isMiniSet": true,
+"name": "Aftershocks",
+"rarity": "RARE",
+"set": "WILD_WEST",
+"spellSchool": "NATURE",
+"text": "Deal $1 damage to all minions, three times. Costs (2) less if you cast a spell last turn.",
+"type": "SPELL"
+},
+{
+"attack": 4,
+"cardClass": "PRIEST",
+"collectible": true,
+"cost": 4,
+"health": 4,
+"id": "DEEP_024",
+"isMiniSet": true,
+"name": "Glowstone Gyreworm",
+"race": "ELEMENTAL",
+"races": [
+"ELEMENTAL"
+],
+"rarity": "RARE",
+"set": "WILD_WEST",
+"targetingArrowText": "Deal 5 damage.",
+"text": "[x]<b><b>Lifesteal</b>\nQuickdraw:</b> Deal 5 damage.\n<b>Forge:</b> Change <b>Quickdraw</b>\nto <b>Battlecry</b>.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "EDR_100t",
+"name": "Waking Terror",
+"set": "EMERALD_DREAM",
+"text": "+3 Attack and <b>Lifesteal</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "EDR_100t3",
+"name": "Bundled Up",
+"set": "EMERALD_DREAM",
+"text": "+4 Health and <b>Taunt</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "EDR_100t5",
+"name": "Living Nightmare",
+"set": "EMERALD_DREAM",
+"text": "When you play this minion, summon a 2/2 copy of it.",
+"type": "SPELL"
+},
+{
+"cardClass": "HUNTER",
+"id": "EDR_100t5e",
+"name": "Living Nightmare",
+"set": "EMERALD_DREAM",
+"text": "When you play this minion, summon a 2/2 copy of it.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "EDR_100t5e5",
+"name": "Living Nightmare",
+"set": "EMERALD_DREAM",
+"text": "2/2.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"id": "EDR_102t",
+"name": "Dark Gift",
+"set": "EMERALD_DREAM",
+"text": "Executes nightmare bonus",
+"type": "SPELL"
+},
+{
+"attack": 4,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 4,
+"elite": true,
+"health": 4,
+"id": "EDR_856",
+"name": "Nightmare Lord Xavius",
+"race": "DEMON",
+"races": [
+"DEMON"
+],
+"rarity": "LEGENDARY",
+"set": "EMERALD_DREAM",
+"text": "<b>Battlecry:</b> <b>Discover</b> a minion from your deck. Give it a <b>Dark Gift</b>.",
+"type": "MINION"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 2,
+"id": "END_000",
+"isMiniSet": true,
+"name": "Eventuality",
+"rarity": "COMMON",
+"set": "TIME_TRAVEL",
+"spellSchool": "SHADOW",
+"text": "[x]Deal $2 damage.\n<b>Imbue</b> your Hero Power.",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"cost": 1,
+"id": "END_000p",
+"name": "Blessing of the Bronze",
+"set": "TIME_TRAVEL",
+"text": "[x]<b>Rewind</b>\nGet a random minion\nfrom another class.\nIt costs (<b>1</b>) less.",
+"type": "HERO_POWER"
+},
+{
+"attack": 4,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 4,
+"elite": true,
+"hasDiamondSkin": true,
+"health": 4,
+"id": "ETC_080",
+"name": "E.T.C., Band Manager",
+"rarity": "LEGENDARY",
+"set": "BATTLE_OF_THE_BANDS",
+"text": "[x]While building your deck,\nassemble a band of 3 cards.\n <b>Battlecry: Discover</b> one!",
+"type": "MINION"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 4,
+"elite": true,
+"id": "ETC_387",
+"name": "Rhythm and Roots",
+"rarity": "LEGENDARY",
+"set": "BATTLE_OF_THE_BANDS",
+"spellSchool": "NATURE",
+"text": "[x]<b>Choose One (Secretly) -</b>\nSummon three 5/5\nAncients in 2 turns; or\n8/8 Giants in 4 turns.",
+"type": "SPELL"
+},
+{
+"cardClass": "DRUID",
+"cost": 4,
+"elite": true,
+"id": "ETC_387b",
+"name": "Ancient's Melody",
+"set": "BATTLE_OF_THE_BANDS",
+"spellSchool": "NATURE",
+"text": "In 2 turns, summon three 5/5 Ancients <b>(Secretly)</b>.",
+"type": "SPELL"
+},
+{
+"attack": 5,
+"cardClass": "DRUID",
+"cost": 5,
+"health": 5,
+"id": "ETC_387bt",
+"name": "Ancient",
+"set": "BATTLE_OF_THE_BANDS",
+"type": "MINION"
+},
+{
+"cardClass": "DRUID",
+"cost": 4,
+"elite": true,
+"id": "ETC_387c",
+"name": "Giant's Dance",
+"set": "BATTLE_OF_THE_BANDS",
+"spellSchool": "NATURE",
+"text": "In 4 turns, summon three 8/8 Giants <b>(Secretly)</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "DRUID",
+"collectionText": "[x]<b>Choose One (Secretly) -</b>\nSummon three 5/5\nAncients in 2 turns; or\n8/8 Giants in 4 turns.",
+"cost": 4,
+"elite": true,
+"id": "ETC_387t",
+"name": "Rhythm and Roots",
+"rarity": "LEGENDARY",
+"set": "BATTLE_OF_THE_BANDS",
+"spellSchool": "NATURE",
+"text": "[x]<b>Choose One (Secretly) -</b>\nSummon three 5/5\nAncients in 2 turns; or\n8/8 Giants in 4 turns.@In 2 turns, summon three 5/5 Ancients <b>(Secretly)</b>.@In 4 turns, summon three 8/8 Giants <b>(Secretly)</b>.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"id": "ETC_COIN1",
+"name": "The Coin",
+"set": "BATTLE_OF_THE_BANDS",
+"text": "Gain 1 Mana Crystal this turn only.",
+"type": "SPELL"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "EX1_145e",
+"name": "Preparation",
+"set": "EXPERT1",
+"text": "The next spell you cast this turn costs (2) less.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "ROGUE",
+"id": "EX1_145o",
+"name": "Preparation",
+"set": "EXPERT1",
+"text": "The next spell you cast this turn costs (2) less.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 5,
+"elite": true,
+"hasDiamondSkin": true,
+"health": 5,
+"id": "FP1_030",
+"name": "Loatheb",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "LEGENDARY",
+"set": "NAXX",
+"text": "<b>Battlecry:</b> Enemy spells cost (5) more next turn.",
+"type": "MINION"
+},
+{
+"attack": 10,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 100,
+"elite": true,
+"health": 10,
+"id": "GDB_142",
+"name": "The Ceaseless Expanse",
+"rarity": "LEGENDARY",
+"set": "SPACE",
+"text": "[x]Costs (1) less for each time\na card was drawn, played, or\ndestroyed. <b>Battlecry:</b> Destroy\nall other minions.",
+"type": "MINION"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 7,
+"health": 6,
+"id": "GDB_320",
+"name": "Eredar Brute",
+"race": "DEMON",
+"races": [
+"DEMON"
+],
+"rarity": "COMMON",
+"set": "SPACE",
+"text": "<b>Taunt</b>, <b>Lifesteal</b>\nCosts (1) less for each enemy minion.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 58799,
+"id": "HERO_01c",
+"name": "Deathwing",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"cardClass": "ROGUE",
+"cost": 2,
+"id": "HERO_03dbp",
+"name": "Dagger Mastery",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"text": "<b>Hero Power</b>\nEquip a 1/2 Dagger.",
+"type": "HERO_POWER"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 66931,
+"id": "HERO_03q",
+"name": "Garden Party Valeera",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 105089,
+"id": "HERO_06ah",
+"name": "C'Thun",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"cardClass": "DRUID",
+"cost": 2,
+"id": "HERO_06ahbp",
+"name": "Shapeshift",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"text": "<b>Hero Power</b>\n+$a1 Attack this turn.\n+$d1 Armor.",
+"type": "HERO_POWER"
+},
+{
+"attack": 1,
+"cardClass": "DEATHKNIGHT",
+"cost": 1,
+"health": 1,
+"id": "HERO_11bpt",
+"name": "Frail Ghoul",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "FREE",
+"set": "BASIC",
+"text": "[x]<b>Charge</b>\nAt the end of your turn,\nthis minion dies.",
+"type": "MINION"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"cost": 2,
+"id": "HERO_11cbp",
+"name": "Ghoul Charge",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"text": "[x]<b>Hero Power</b>\nSummon a 1/1 Ghoul\nwith <b>Charge</b>. It dies at\nend of turn.",
+"type": "HERO_POWER"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"health": 30,
+"heroPowerDbfId": 99218,
+"id": "HERO_11q_LichKing",
+"name": "Thassarian Arthas",
+"rarity": "FREE",
+"set": "HERO_SKINS",
+"type": "HERO"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "ICC_281",
+"name": "Forge of Souls",
+"rarity": "COMMON",
+"set": "ICECROWN",
+"text": "Draw 2 weapons from your deck.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 5,
+"id": "JAIL_307",
+"name": "Crowd Control",
+"rarity": "RARE",
+"set": "ESCAPEFROM_VIOLET_HOLD",
+"spellSchool": "FIRE",
+"text": "Deal $2 damage to all minions, twice. If your deck has 25 or more cards, this costs (2) less.",
+"type": "SPELL"
+},
+{
+"attack": 10,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 8,
+"elite": true,
+"health": 10,
+"id": "JAIL_384",
+"name": "Chainbreaker Hogger",
+"rarity": "LEGENDARY",
+"set": "ESCAPEFROM_VIOLET_HOLD",
+"text": "[x]<b>Taunt</b>\n<b>Start of Game:</b> Duplicate\nall other <b>Legendary</b> cards\nin your deck.",
+"type": "MINION"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 5,
+"health": 2,
+"id": "JAIL_462",
+"name": "Getaway Hogdriver",
+"race": "QUILBOAR",
+"races": [
+"QUILBOAR"
+],
+"rarity": "EPIC",
+"set": "ESCAPEFROM_VIOLET_HOLD",
+"text": "<b>Battlecry:</b> Draw 2 cards.\nIf they're both minions, gain <b>Charge</b>.",
+"type": "MINION"
+},
+{
+"attack": 4,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 9,
+"countAsCopyOfDbfId": 66869,
+"elite": true,
+"health": 12,
+"id": "LEG_CS3_034",
+"name": "Malygos the Spellweaver",
+"race": "DRAGON",
+"races": [
+"DRAGON"
+],
+"rarity": "LEGENDARY",
+"set": "LEGACY",
+"text": "<b>Battlecry:</b> Draw spells until your hand is full.",
+"type": "MINION"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 4,
+"health": 1,
+"id": "LOOT_233",
+"name": "Cursed Disciple",
+"rarity": "COMMON",
+"set": "LOOTAPALOOZA",
+"text": "<b>Deathrattle:</b> Summon a 5/1 Revenant.",
+"type": "MINION"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"cost": 4,
+"health": 1,
+"id": "LOOT_233t",
+"name": "Cursed Revenant",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"set": "LOOTAPALOOZA",
+"type": "MINION"
+},
+{
+"attack": 2,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 3,
+"health": 5,
+"id": "MAW_032",
+"isMiniSet": true,
+"name": "Tight-Lipped Witness",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "EPIC",
+"set": "REVENDRETH",
+"text": "<b>Secrets</b> can't be revealed.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "NEW_1308e",
+"name": "Play This Turn Enchantment",
+"set": "EXPERT1",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 4,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 6,
+"health": 4,
+"id": "REV_015",
+"name": "Masked Reveler",
+"rarity": "COMMON",
+"set": "REVENDRETH",
+"text": "[x]<b>Rush</b>\n<b>Deathrattle:</b> Summon\na 2/2 copy of another\nminion in your deck.",
+"type": "MINION"
+},
+{
+"attack": 3,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 3,
+"elite": true,
+"health": 4,
+"id": "REV_018",
+"name": "Prince Renathal",
+"rarity": "LEGENDARY",
+"set": "REVENDRETH",
+"text": "Your deck size and\nstarting Health are 40.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "REV_018e",
+"name": "Renathal's Vigor",
+"set": "REVENDRETH",
+"text": "Health Set to 40",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 2,
+"id": "REV_939",
+"name": "Serrated Bone Spike",
+"rarity": "RARE",
+"set": "REVENDRETH",
+"text": "[x]Deal $3 damage to a \nminion. If it dies, your \nnext card this turn \ncosts (2) less.",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"id": "REV_939e",
+"name": "Serrated",
+"set": "REVENDRETH",
+"text": "The next card you play this turn costs (2) less.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"id": "RLK_025o",
+"name": "Glacial Advance",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "The next spell you cast this turn costs (2) less.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 2,
+"health": 5,
+"id": "RLK_117",
+"name": "Incorporeal Corporal",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "COMMON",
+"set": "RETURN_OF_THE_LICH_KING",
+"techLevel": 1,
+"text": "After this minion attacks,\ndestroy it.",
+"type": "MINION"
+},
+{
+"attack": 4,
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 4,
+"health": 4,
+"id": "RLK_217",
+"name": "Scourge Illusionist",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "EPIC",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "[x]<b>Deathrattle:</b> Add a 4/4 copy\nof another <b>Deathrattle</b> minion\nin your deck to your hand.\nIt costs (4) less.",
+"type": "MINION"
+},
+{
+"cardClass": "ROGUE",
+"id": "RLK_217e",
+"name": "Illusion",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "4/4.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "ROGUE",
+"id": "RLK_217e2",
+"name": "Illusory",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "Costs (4) less.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 3,
+"id": "RLK_512",
+"name": "Glacial Advance",
+"rarity": "COMMON",
+"runeCost": {
+"blood": 0,
+"frost": 1,
+"unholy": 0
+},
+"set": "PATH_OF_ARTHAS",
+"spellSchool": "FROST",
+"text": "Deal $4 damage.\nYour next spell this turn costs (2) less.",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"id": "RLK_567e2",
+"name": "Shadow of Death",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "Transforming into recent spells.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 1,
+"id": "RLK_573",
+"name": "Ghostly Strike",
+"rarity": "COMMON",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "Deal $1 damage. <b>Combo:</b> Draw a card.",
+"type": "SPELL"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 3,
+"health": 2,
+"id": "RLK_708",
+"name": "Chillfallen Baron",
+"race": "UNDEAD",
+"races": [
+"UNDEAD",
+"DRAENEI"
+],
+"rarity": "COMMON",
+"set": "CORE",
+"text": "<b>Battlecry and Deathrattle:</b> Draw a card.",
+"type": "MINION"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 3,
+"health": 4,
+"id": "RLK_900",
+"name": "Scourge Rager",
+"race": "UNDEAD",
+"races": [
+"UNDEAD"
+],
+"rarity": "COMMON",
+"set": "RETURN_OF_THE_LICH_KING",
+"text": "<b>Reborn</b>\n<b>Battlecry:</b> Die.",
+"type": "MINION"
+},
+{
+"attack": 0,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 1,
+"durability": 0,
+"elite": true,
+"health": 4,
+"id": "SCH_259",
+"name": "Sphere of Sapience",
+"rarity": "LEGENDARY",
+"set": "SCHOLOMANCE",
+"text": "[x]At the start of your turn,\nlook at your top card. You\ncan put it on the bottom\n and lose 1 Durability.",
+"type": "WEAPON"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideStats": true,
+"id": "SCH_259t",
+"name": "A New Fate",
+"set": "SCHOLOMANCE",
+"text": "Draw a different card.",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 4,
+"id": "SW_405",
+"name": "Sketchy Information",
+"rarity": "RARE",
+"set": "STORMWIND",
+"text": "[x]Draw a <b>Deathrattle</b> card\nthat costs (4) or less.\nTrigger its <b>Deathrattle.</b>",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 1,
+"id": "SW_412",
+"name": "SI:7 Extortion",
+"rarity": "RARE",
+"set": "STORMWIND",
+"text": "<b>Tradeable</b>\nDeal $3 damage to an undamaged character.",
+"type": "SPELL"
+},
+{
+"attack": 3,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 4,
+"health": 5,
+"id": "TID_714",
+"isMiniSet": true,
+"name": "Igneous Lavagorger",
+"race": "ELEMENTAL",
+"races": [
+"ELEMENTAL",
+"BEAST"
+],
+"rarity": "COMMON",
+"set": "THE_SUNKEN_CITY",
+"text": "[x]<b>Taunt</b>\n <b>Battlecry:</b> <b>Dredge</b>. Gain\n Armor equal to its Cost.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 0,
+"hideCost": true,
+"id": "TIME_000tb",
+"name": "Rewind Timeline",
+"set": "TIME_TRAVEL",
+"text": "<b>Rewind</b> the card's effect.",
+"type": "SPELL"
+},
+{
+"attack": 8,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 9,
+"elite": true,
+"health": 8,
+"id": "TIME_024",
+"name": "Murozond, Unbounded",
+"race": "DRAGON",
+"races": [
+"DRAGON"
+],
+"rarity": "LEGENDARY",
+"set": "TIME_TRAVEL",
+"text": "<b>Battlecry:</b> At the start of your next turn, set this minion's Attack to INFINITY!",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 5,
+"id": "TIME_715",
+"name": "For Glory!",
+"rarity": "COMMON",
+"set": "TIME_TRAVEL",
+"text": "Draw 2 cards. Costs\n(1) less for each minion your opponent controls.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "TIME_873",
+"name": "Unleash the Crocolisks",
+"rarity": "COMMON",
+"set": "TIME_TRAVEL",
+"text": "Gain 10 Armor.\nSummon two 2/3 Beasts for your opponent.",
+"type": "SPELL"
+},
+{
+"attack": 3,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 4,
+"elite": true,
+"hasDiamondSkin": true,
+"health": 5,
+"id": "TLC_100",
+"name": "Elise the Navigator",
+"rarity": "LEGENDARY",
+"set": "THE_LOST_CITY",
+"text": "<b>Battlecry:</b> If your deck started with 10 cards of different Costs, craft a custom location.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"cost": 5,
+"health": 2,
+"id": "TLC_100t2",
+"name": "Terror Run",
+"set": "THE_LOST_CITY",
+"text": "{0} {1}",
+"type": "LOCATION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "TLC_100t24e2",
+"name": "Snap!",
+"set": "THE_LOST_CITY",
+"text": "+2 Attack this turn.",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 2,
+"cardClass": "NEUTRAL",
+"cost": 1,
+"health": 1,
+"id": "TLC_101t",
+"name": "Nesting Raptor",
+"race": "BEAST",
+"races": [
+"BEAST"
+],
+"set": "THE_LOST_CITY",
+"text": "<b>Rush</b>",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 2,
+"id": "TOY_605",
+"name": "Quality Assurance",
+"rarity": "COMMON",
+"set": "WHIZBANGS_WORKSHOP",
+"text": "Draw 2 <b>Taunt</b> minions.",
+"type": "SPELL"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 4,
+"health": 4,
+"id": "TOY_824",
+"name": "Darkthorn Quilter",
+"race": "UNDEAD",
+"races": [
+"UNDEAD",
+"QUILBOAR"
+],
+"rarity": "COMMON",
+"runeCost": {
+"blood": 0,
+"frost": 0,
+"unholy": 1
+},
+"set": "WHIZBANGS_WORKSHOP",
+"text": "[x]At the end of your turn,\ndeal this minion's Attack\ndamage randomly split\n   among enemies.",
+"type": "MINION"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"id": "TOY_825e2",
+"name": "Soulbind",
+"set": "WHIZBANGS_WORKSHOP",
+"text": "+2/+2.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DEATHKNIGHT",
+"cost": 1,
+"id": "TOY_825t",
+"name": "Spinel Spellstone",
+"rarity": "RARE",
+"runeCost": {
+"blood": 1,
+"frost": 0,
+"unholy": 0
+},
+"set": "WHIZBANGS_WORKSHOP",
+"text": "Give Undead in your hand +2/+2. <i>(Gain 5 <b>Corpses</b> to upgrade.)</i>",
+"type": "SPELL"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 6,
+"elite": true,
+"health": 5,
+"id": "TRL_564",
+"name": "Mojomaster Zihi",
+"rarity": "LEGENDARY",
+"set": "TROLL",
+"text": "<b>Battlecry:</b> Set each player to 5 Mana Crystals.",
+"type": "MINION"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 0,
+"id": "TSC_654",
+"name": "Aquatic Form",
+"rarity": "RARE",
+"set": "THE_SUNKEN_CITY",
+"text": "<b>Dredge</b>. If you have the Mana to play the card this turn, draw it.",
+"type": "SPELL"
+},
+{
+"attack": 1,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 1,
+"elite": true,
+"hasDiamondSkin": true,
+"health": 3,
+"id": "TSC_908",
+"name": "Sir Finley, Sea Guide",
+"race": "MURLOC",
+"races": [
+"MURLOC"
+],
+"rarity": "LEGENDARY",
+"set": "THE_SUNKEN_CITY",
+"text": "[x]<b>Battlecry:</b> Swap your\nhand with the bottom of\nyour deck.",
+"type": "MINION"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 1,
+"id": "TSC_916",
+"name": "Gone Fishin'",
+"rarity": "RARE",
+"set": "THE_SUNKEN_CITY",
+"text": "<b>Dredge</b>.\n<b>Combo:</b> Draw a card.",
+"type": "SPELL"
+},
+{
+"attack": 8,
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 8,
+"elite": true,
+"health": 8,
+"id": "TTN_811",
+"name": "Odyn, Prime Designate",
+"rarity": "LEGENDARY",
+"set": "TITANS",
+"text": "[x]<b>Battlecry:</b> For the rest of the\ngame, after your hero gains\nArmor, they gain that much\nAttack for that turn.",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"id": "TTN_811e",
+"name": "Impenetrable",
+"set": "TITANS",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "WARRIOR",
+"id": "TTN_811e1",
+"name": "The Best Offense...",
+"set": "TITANS",
+"text": "Increased Attack this turn.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 1,
+"elite": true,
+"id": "UNG_116",
+"name": "Jungle Giants",
+"questReward": "UNG_116t",
+"rarity": "LEGENDARY",
+"set": "UNGORO",
+"text": "[x]<b>Quest:</b> Summon\n4 minions with\n5 or more Attack.\n<b>Reward:</b> Barnabus.",
+"type": "SPELL"
+},
+{
+"attack": 8,
+"cardClass": "DRUID",
+"cost": 5,
+"elite": true,
+"health": 8,
+"id": "UNG_116t",
+"name": "Barnabus the Stomper",
+"race": "BEAST",
+"races": [
+"BEAST"
+],
+"set": "UNGORO",
+"text": "<b>Battlecry:</b> Reduce the\nCost of minions in your deck to (0).",
+"type": "MINION"
+},
+{
+"cardClass": "DRUID",
+"id": "UNG_116te",
+"name": "Romper Stompers",
+"set": "UNGORO",
+"text": "Costs (0).",
+"type": "ENCHANTMENT"
+},
+{
+"attack": 2,
+"cardClass": "DEATHKNIGHT",
+"collectible": true,
+"cost": 2,
+"health": 2,
+"id": "VAC_514",
+"name": "Dreadhound Handler",
+"race": "PIRATE",
+"races": [
+"UNDEAD",
+"PIRATE"
+],
+"rarity": "COMMON",
+"set": "ISLAND_VACATION",
+"text": "[x]<b>Rush</b>\n<b>Deathrattle:</b> Summon a 1/1\nDreadhound with <b>Reborn</b>.",
+"type": "MINION"
+},
+{
+"attack": 1,
+"cardClass": "DEATHKNIGHT",
+"cost": 1,
+"health": 1,
+"id": "VAC_514t",
+"name": "Dreadhound",
+"race": "UNDEAD",
+"races": [
+"UNDEAD",
+"BEAST"
+],
+"set": "ISLAND_VACATION",
+"text": "<b>Reborn</b>",
+"type": "MINION"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 3,
+"id": "VAC_528",
+"name": "All You Can Eat",
+"rarity": "RARE",
+"set": "ISLAND_VACATION",
+"text": "Draw three minions of different minion types.",
+"type": "SPELL"
+},
+{
+"cardClass": "PALADIN",
+"collectible": true,
+"cost": 2,
+"id": "WW_365",
+"name": "Lay Down the Law",
+"rarity": "RARE",
+"set": "WILD_WEST",
+"spellSchool": "HOLY",
+"text": "<b>Tradeable</b>\nSet a minion's Attack and Health to 1. <b>Quickdraw:</b> Then deal $1 damage to it.",
+"type": "SPELL"
+},
+{
+"cardClass": "ROGUE",
+"collectible": true,
+"cost": 1,
+"id": "WW_411",
+"name": "Stick Up",
+"rarity": "COMMON",
+"set": "WILD_WEST",
+"text": "[x]<b>Discover</b> a <b>Quickdraw</b>\ncard from another class.",
+"type": "SPELL"
+},
+{
+"cardClass": "DRUID",
+"collectible": true,
+"cost": 2,
+"id": "WW_823",
+"name": "Rehydrate",
+"rarity": "COMMON",
+"set": "WILD_WEST",
+"spellSchool": "NATURE",
+"text": "Restore #7 Health. <b>Quickdraw:</b> Refresh\n2 Mana Crystals.",
+"type": "SPELL"
+},
+{
+"attack": 5,
+"cardClass": "NEUTRAL",
+"collectible": true,
+"cost": 5,
+"health": 5,
+"id": "YOD_033",
+"name": "Boompistol Bully",
+"rarity": "EPIC",
+"set": "YEAR_OF_THE_DRAGON",
+"text": "<b>Battlecry:</b> Enemy <b>Battlecry</b> cards cost (5) more next turn.",
+"type": "MINION"
+},
+{
+"cardClass": "NEUTRAL",
+"id": "YOD_033e",
+"name": "Smokescreen",
+"set": "YEAR_OF_THE_DRAGON",
+"text": "Your <b>Battlecry</b> cards cost (5) more.",
+"type": "ENCHANTMENT"
+},
+{
+"cardClass": "WARRIOR",
+"collectible": true,
+"cost": 4,
+"id": "YOG_502",
+"isMiniSet": true,
+"name": "Sanitize",
+"rarity": "COMMON",
+"set": "TITANS",
+"text": "[x]Deal damage equal to\nyour Armor to all minions.\n<b>Forge:</b> Gain 3 Armor first.",
+"type": "SPELL"
+},
+{
+"cardClass": "WARRIOR",
+"cost": 4,
+"id": "YOG_502t",
+"name": "Sanitize",
+"rarity": "COMMON",
+"set": "TITANS",
+"text": "<b>Forged</b>\nGain 3 Armor, then deal damage equal to your Armor to all minions.",
+"type": "SPELL"
+}
+]

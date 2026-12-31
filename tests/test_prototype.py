@@ -1,0 +1,261 @@
+"""The prototype, read through two real Ranked games with the names taken out."""
+
+from __future__ import annotations
+
+import gzip
+import http.client
+import io
+import json
+import re
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+import wx
+
+from stonereader.prototype.cards import Cards, load_cards
+from stonereader.prototype.games import Game, load_games
+from stonereader.prototype.story import Row
+from stonereader.prototype.window import GameFrame
+
+FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
+WIN, REWIND = (
+    gzip.decompress((FIXTURES / f"ranked_{name}.log.gz").read_bytes()).decode()
+    for name in ("win", "rewind")
+)
+CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
+DECKS = """\
+I 21:26:00.0000000 Finding Game With Deck:
+I 21:26:00.0000000 ### Giants Druid
+I 02:26:58.8213425 Finding Game With Deck:
+I 02:26:58.8213425 ### Odyn Warrior
+"""
+
+
+def play(logs: Path, log: str) -> list[Game]:
+    session = logs / "Hearthstone_2026_01_02_21_00_00"
+    session.mkdir(parents=True)
+    (session / "Power.log").write_text(log, encoding="utf-8")
+    (session / "Decks.log").write_text(DECKS, encoding="utf-8")
+    return list(load_games(logs, CARDS))
+
+
+def test_games_are_listed_newest_first_with_their_decks(tmp_path: Path) -> None:
+    # The session began before midnight, and the second game after it.
+    assert [game.title for game in play(tmp_path, REWIND + WIN)] == [
+        "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
+        "January 3, 2:27 AM",
+        "Won against Rogue, Giants Druid, 7 turns, Ranked Wild, "
+        "January 2, 9:26 PM",
+    ]
+
+
+def test_a_game_reads_as_plays_with_what_they_caused(tmp_path: Path) -> None:
+    [game] = play(tmp_path, WIN)
+    texts = [row.text for row in game.rows]
+
+    assert texts[:3] == [
+        "Warrior against Death Knight. You went first. Opening hand: Shield Block, "
+        "For Glory! and Sanitize, after replacing For Glory! and Igneous Lavagorger",
+        "Enemy Prince Renathal triggered. Opponent has 40 health",
+        "Your Chainbreaker Hogger triggered: Odyn, Prime Designate, "
+        "Nightmare Lord Xavius, The Ceaseless Expanse, Sir Finley, Sea Guide and "
+        "Sphere of Sapience shuffled into your deck",
+    ]
+    turn = next(n for n, text in enumerate(texts) if text.startswith("Opponent's turn 5"))
+    assert texts[turn : turn + 15] == [
+        "Opponent's turn 5, 5 mana. You have 29 health, opponent has 40 health",
+        "Opponent played Terror Run",
+        "Opponent used Terror Run: opponent summoned 2 Nesting Raptor, enemy minions "
+        "are now Scion of Insight 4/2, Chillfallen Baron 4/2 and "
+        "Elise the Navigator 5/5",
+        "Enemy Nesting Raptor attacked your Nightmare Lord Xavius: "
+        "4 damage dealt, 4 taken, both died",
+        "Enemy Scion of Insight hit you for 4. You have 25 health",
+        "Enemy Chillfallen Baron hit you for 4. You have 21 health",
+        "Enemy Elise the Navigator hit you for 5. You have 16 health",
+        "Opponent hit you for 2. You have 14 health",
+        "Enemy minions are now Scion of Insight 2/2, Chillfallen Baron 2/2, "
+        "Elise the Navigator 3/5 and Nesting Raptor 2/1",
+        "Your turn 6, 6 mana. You have 14 health, opponent has 40 health",
+        "Your Sphere of Sapience triggered: "
+        "you chose Quality Assurance over A New Fate",
+        "You drew Quality Assurance",
+        "You used Armor Up!: you gained 2 armor. You have 14 health and 2 armor",
+        "You played Sanitize: you gained 3 armor, 5 damage to enemy "
+        "Scion of Insight, Chillfallen Baron, Elise the Navigator and Nesting Raptor, "
+        "all 4 died, opponent drew a card, opponent summoned Scion of Insight. "
+        "You have 14 health and 5 armor",
+        "Opponent's turn 6, 6 mana. You have 14 health and 5 armor, "
+        "opponent has 40 health",
+    ]
+    assert texts[-2:] == [
+        "You hit opponent for 100: your Sphere of Sapience broke. "
+        "Opponent has no health left",
+        "You won",
+    ]
+
+
+def test_the_coin_is_not_replaced_and_hidden_cards_keep_names(tmp_path: Path) -> None:
+    [game] = play(tmp_path, REWIND)
+    texts = [row.text for row in game.rows]
+
+    assert texts[0] == (
+        "Druid against Rogue. Opponent went first. Opening hand: Jungle Giants, "
+        "Murozond, Unbounded, Cursed Disciple, Jerry Rig Carpenter and The Coin, "
+        "after replacing Getaway Hogdriver, Mastermind Yogg-Saron and Loatheb"
+    )
+    # A trade shows the card, then hides it in the deck before the row is told.
+    assert "Opponent traded SI:7 Extortion: opponent drew a card" in texts
+
+
+def test_a_rewind_puts_the_table_back(tmp_path: Path) -> None:
+    [game] = play(tmp_path, REWIND)
+    texts = [row.text for row in game.rows]
+
+    undone = texts.index("Opponent rewound Blessing of the Bronze, undoing it")
+    assert texts[undone - 1] == texts[undone + 1]
+    assert texts[undone + 1] == (
+        "Opponent used Blessing of the Bronze: opponent got a card"
+    )
+    tables = [game.rows[row].details.split("\n\n") for row in (undone - 2, undone)]
+    assert tables[0][1:3] == tables[1][1:3]
+
+
+def test_a_chosen_card_says_where_it_went(tmp_path: Path) -> None:
+    [game] = play(tmp_path, WIN)
+    texts = [row.text for row in game.rows]
+
+    assert (
+        "You played Nightmare Lord Xavius: you drew Odyn, Prime Designate over "
+        "Sir Finley, Sea Guide and Igneous Lavagorger"
+    ) in texts
+    # Dredging only puts the card on top of the deck.
+    assert (
+        "You played Igneous Lavagorger: you chose The Ceaseless Expanse over "
+        "Sir Finley, Sea Guide and For Glory!, you gained 100 armor. "
+        "You have 13 health and 100 armor"
+    ) in texts
+
+
+def test_a_trap_that_hurts_the_attacker_is_told(tmp_path: Path) -> None:
+    hit = re.search(r"(D \S+ \S+ - +)META_DATA - Meta=DAMAGE Data=2 .*\n", WIN)
+    assert hit is not None
+    trap = f"{hit[1]}META_DATA - Meta=DAMAGE Data=1 InfoCount=1\n"
+    trap += f"{hit[1]}            Info[0] = 38\n"
+
+    [game] = play(tmp_path, WIN[: hit.start()] + trap + WIN[hit.start() :])
+
+    assert (
+        "Enemy Scion of Insight hit you for 2: 1 damage to enemy Scion of Insight. "
+        "You have 30 health and 3 armor"
+    ) in [row.text for row in game.rows]
+
+
+def test_details_give_the_card_then_the_table_as_it_stood(tmp_path: Path) -> None:
+    [game] = play(tmp_path, WIN)
+    row = next(row for row in game.rows if row.text.startswith("You played Sanitize"))
+
+    assert row.details.split("\n")[1:] == [
+        "Sanitize, 4 mana, spell. Forged Gain 3 Armor, then deal damage equal to "
+        "your Armor to all minions.",
+        "",
+        "You have 14 health and 5 armor.",
+        "0 of 6 mana left.",
+        "Weapon: Sphere of Sapience, 0/2.",
+        "Your board: empty.",
+        "8 cards in hand, 22 in deck.",
+        "1. Chainbreaker Hogger",
+        "2. Sphere of Sapience",
+        "3. Igneous Lavagorger",
+        "4. Forge of Souls",
+        "5. Unleash the Crocolisks",
+        "6. All You Can Eat",
+        "7. Odyn, Prime Designate",
+        "8. Quality Assurance",
+        "",
+        "Opponent has 40 health.",
+        "Opponent's board: 2 cards.",
+        "1. Scion of Insight, 2/1, damaged from 2",
+        "2. Terror Run, location, 1 use left",
+        "10 cards in hand, 29 in deck.",
+        "",
+        "Other cards here:",
+        "Scion of Insight, 2 mana, 2/2, minion. Battlecry: Discover a Blood, Frost "
+        "or Unholy card. Gain Lifesteal, Reborn or Rush based on your choice.",
+        "Chillfallen Baron, 3 mana, 2/2, Undead Draenei minion. "
+        "Battlecry and Deathrattle: Draw a card.",
+        "Elise the Navigator, 4 mana, 3/5, minion. Battlecry: If your deck started "
+        "with 10 cards of different Costs, craft a custom location.",
+        "Nesting Raptor, 1 mana, 2/1, Beast minion. Rush",
+    ]
+
+
+def test_keywords_newer_than_hslog_lose_nothing(tmp_path: Path) -> None:
+    newer = re.sub(r"TriggerKeyword=\w+", "TriggerKeyword=NEXT_EXPANSION", WIN)
+
+    [game] = play(tmp_path / "newer", newer)
+
+    assert "Your Chainbreaker Hogger triggered" in game.rows[2].text
+    assert game.rows == play(tmp_path / "known", WIN)[0].rows
+
+
+def test_a_reconnect_continues_the_same_game(tmp_path: Path) -> None:
+    opening = WIN[: WIN.index("BLOCK_START BlockType=PLAY")].rpartition("\n")[0]
+
+    [game] = play(tmp_path, f"{opening}\n{WIN}")
+
+    texts = [row.text for row in game.rows]
+    assert game.title.startswith("Won against Death Knight")
+    assert texts.count("Reconnected") == 1
+    assert texts[-1] == "You won"
+
+
+class _Response(io.BytesIO):
+    headers: dict[str, str] = {}
+
+
+@pytest.mark.parametrize(
+    "answer", [http.client.IncompleteRead(b""), _Response(b'[{"id": "cut o')]
+)
+def test_old_card_names_survive_a_failed_download(
+    answer: Exception | _Response, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cards.json"
+    cache.write_text('[{"id": "A", "name": "Wisp"}]', encoding="utf-8")
+    monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
+
+    def urlopen(*_args: object, **_kwargs: object) -> _Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert load_cards(cache).name("A") == "Wisp"
+
+
+def test_page_keys_move_by_turn_and_details_follow() -> None:
+    app = wx.App()
+    rows = [
+        Row("Your turn 1", "turn one", heading=True),
+        Row("You played Wisp", "a wisp"),
+        Row("Opponent's turn 1", "turn two", heading=True),
+    ]
+    frame = GameFrame(None, Game("A game", rows))
+
+    def press(key: int) -> str:
+        event = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
+        event.SetKeyCode(key)
+        frame.list.GetEventHandler().ProcessEvent(event)
+        return frame.details.GetValue()
+
+    try:
+        assert frame.details.GetValue() == "turn one"
+        assert press(wx.WXK_PAGEDOWN) == "turn two"
+        assert press(wx.WXK_PAGEDOWN) == "turn two"
+        assert press(wx.WXK_PAGEUP) == "turn one"
+    finally:
+        frame.Destroy()
+        app.Destroy()
