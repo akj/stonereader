@@ -70,6 +70,7 @@ def phrase(group: list[Fact], damaged: set[int]) -> str:
     first, last = group[0], group[-1]
     you = "you" if first.mine else "opponent"
     names = listed(fact.name for fact in group)
+    over = f" over {listed(first.others)}" if first.others else ""
     match first.kind:
         case "damage":
             return f"{first.amount} damage to {targets(group)}"
@@ -98,7 +99,8 @@ def phrase(group: list[Fact], damaged: set[int]) -> str:
         case "burned":
             return f"{names} burned from {'your' if first.mine else 'enemy'} full hand"
         case "took":
-            return f"{you} took {names} from {'your' if first.mine else 'enemy'} deck"
+            deck = "your deck" if first.mine else "enemy deck"
+            return f"{you} took {names}{over} from {deck}"
         case "put back":
             return f"{names} went into {'your' if first.mine else 'enemy'} deck"
         case "shuffled":
@@ -119,7 +121,6 @@ def phrase(group: list[Fact], damaged: set[int]) -> str:
         case "stole":
             return f"{you} took {names}"
         case _:
-            over = f" over {listed(first.others)}" if first.others else ""
             return f"{you} {first.kind} {names}{over}"
 
 
