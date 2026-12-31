@@ -35,8 +35,8 @@ def main() -> None:
     configure_logging()
     app = wx.App()
     # Two at once could save over each other. Each user's folder gets one,
-    # whatever its capitals.
-    only = wx.SingleInstanceChecker(SAVED_DIR.as_posix().lower())
+    # however Windows spells it.
+    only = wx.SingleInstanceChecker(SAVED_DIR.resolve().as_posix().lower())
     if only.IsAnotherRunning():
         show_running()
         return

@@ -86,7 +86,11 @@ def save(log: Path, copy: Path) -> None:
         return
     try:
         saved = _unpack(copy)
-    except (FileNotFoundError, *_DAMAGED):
+    except FileNotFoundError:
+        saved = b""
+    except _DAMAGED:
+        # Someone might still rescue what the log no longer has.
+        copy.replace(copy.with_name(f"{copy.name}.damaged"))
         saved = b""
     if not now.startswith(saved):
         raise OSError(f"Hearthstone's {log.name} no longer has all that was saved")
