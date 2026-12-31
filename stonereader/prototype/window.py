@@ -48,6 +48,7 @@ class GamesFrame(wx.Frame):
         self._load = load
         self._games: list[Game] = []
         self._loading = 0
+        self._one_load = threading.Lock()
         self._waiting = False
         panel = wx.Panel(self)
         label = wx.StaticText(panel, label="&Games")
@@ -95,14 +96,16 @@ class GamesFrame(wx.Frame):
 
     def _work(self, loading: int) -> None:
         problem = "No games found. Hearthstone hasn't kept a log of any"
-        try:
-            for game in self._load():
-                if loading != self._loading:
-                    return  # A refresh started over.
-                wx.CallAfter(self._add, loading, game)
-        except Exception as exc:
-            logger.exception("could not load games")
-            problem = f"Could not load games: {exc}"
+        # Loading saves games too, which two loads mustn't do at once.
+        with self._one_load:
+            try:
+                for game in self._load():
+                    if loading != self._loading:
+                        return  # A refresh started over.
+                    wx.CallAfter(self._add, loading, game)
+            except Exception as exc:
+                logger.exception("could not load games")
+                problem = f"Could not load games: {exc}"
         wx.CallAfter(self._finish, loading, problem)
 
     def _add(self, loading: int, game: Game) -> None:

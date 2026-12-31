@@ -100,11 +100,15 @@ def load_cards(path: Path = CACHE_PATH) -> Cards:
             _download(path)
         except Exception as exc:  # A dropped connection has many names.
             logger.warning("could not download card data: %s", exc)
+    return Cards(_cached(path))
+
+
+def _cached(path: Path) -> list[dict[str, Any]]:
     try:
-        return Cards(json.loads(path.read_bytes()))
+        return json.loads(path.read_bytes())
     except (OSError, ValueError) as exc:
         logger.warning("no card data: %s", exc)
-        return Cards([])
+        return []
 
 
 def _download(path: Path) -> None:
@@ -113,8 +117,9 @@ def _download(path: Path) -> None:
         body = response.read()
         if response.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
-    json.loads(body)  # A truncated file must not replace a good one.
+    # Cards leave the data over time, but saved games still have them.
+    cards = {card["id"]: card for card in [*_cached(path), *json.loads(body)]}
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(".partial")
-    partial.write_bytes(body)
+    partial.write_text(json.dumps([*cards.values()]), encoding="utf-8")
     partial.replace(path)

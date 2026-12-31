@@ -15,7 +15,7 @@ from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.logs import GameLog, games, sessions
+from stonereader.prototype.logs import GameLog, games, save, sessions
 from stonereader.prototype.story import Row, tell
 from stonereader.prototype.table import Table
 from stonereader.prototype.wording import count
@@ -54,14 +54,26 @@ class Game:
     rows: list[Row]
 
 
-def load_games(logs_dir: Path, cards: Cards) -> Iterator[Game]:
-    """Yield every game Hearthstone still has a log for, newest first."""
+def save_games(logs_dir: Path, saved_dir: Path) -> list[Game]:
+    """Save every game Hearthstone still has a log for.
+
+    What couldn't be saved comes back as games to list, so it isn't lost quietly.
+    """
+    problems = []
     for session in sessions(logs_dir):
         try:
-            for log in games(session):
-                yield _read_or_explain(log, cards)
-        except Exception:  # One broken session must not hide the others.
-            logger.exception("could not read %s", session)
+            save(session, saved_dir)
+        except OSError as exc:
+            logger.exception("could not save %s", session)
+            text = f"StoneReader could not save the games in {session.name}: {exc}"
+            problems.append(Game(text, [Row(text, text)]))
+    return problems
+
+
+def load_games(saved_dir: Path, cards: Cards) -> Iterator[Game]:
+    """Yield every saved game, newest first."""
+    for log in games(saved_dir):
+        yield _read_or_explain(log, cards)
 
 
 def _read_or_explain(log: GameLog, cards: Cards) -> Game:

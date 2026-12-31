@@ -13,14 +13,14 @@ StoneReader offers an accessible way to view cards, deckstrings, and Hearthstone
 ## Prototype: games as plays
 
 A small test of a simpler StoneReader, separate from the main app. It lists
-every game Hearthstone still has a log for and opens each one as a list of
-plays, in ordinary Windows controls that your screen reader handles itself.
+your games and opens each one as a list of plays, in ordinary Windows controls
+that your screen reader handles itself.
 
 ```powershell
 uv run python -m stonereader.prototype
 ```
 
-- In the games list, Enter opens a game and F5 reads the logs again.
+- In the games list, Enter opens a game and F5 looks for new ones.
 - In a game, Up and Down move by play, and Page Up and Page Down move by turn.
   In Battlegrounds they move by round and fight.
 - Tab moves to the details of the selected play: card text, both boards and
@@ -29,7 +29,18 @@ uv run python -m stonereader.prototype
 
 Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
 downloaded once a day at most. Battlegrounds Duos games are listed but can't be
-read yet. Nothing is saved, so a game disappears when Hearthstone deletes its log.
+read yet.
+
+### Saved games
+
+Hearthstone deletes its logs after a few sessions. StoneReader keeps its own
+compressed copy in `.stonereader\games` in your user folder, and lists your
+games from there. A Ranked game takes about 50 KB.
+
+It saves whatever Hearthstone still has when you open StoneReader or press F5,
+so open it every few sessions. A game you save partway through is completed the
+next time. The copies hold your opponents' BattleTags, as Hearthstone's own logs
+do, so look before you share one.
 
 ## Audio integration smoke test
 
