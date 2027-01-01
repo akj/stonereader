@@ -1,7 +1,7 @@
 """Keys that answer a question while Hearthstone keeps the focus.
 
-This is the one place StoneReader speaks for itself, because the screen reader
-only follows the focus.
+A short answer is spoken. This is the one place StoneReader speaks for itself,
+because the screen reader only follows the focus. A longer one opens as a list.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class Key:
 
     letter: str
     tells: str
-    answer: Callable[[], str]
+    answer: Callable[[], str | Page]
 
 
 class GameKeys:
@@ -46,12 +46,14 @@ class GameKeys:
         frame: wx.Frame,
         keys: list[Key],
         say: Callable[[str], None],
+        show: Callable[[Page], bool],
         in_game: Callable[[], bool],
     ) -> None:
         # wx has its own way to do this, but it drops the part about once.
         self._window = frame.GetHandle()
         self._keys = dict(enumerate(keys, 1))
         self._say = say
+        self._show = show
         self._in_game = in_game
         self._held = False
         self._taken: set[Key] = set()
@@ -98,13 +100,16 @@ class GameKeys:
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         try:
-            text = self._keys[event.GetId()].answer()
+            answer = self._keys[event.GetId()].answer()
         except Exception:
             logger.exception("could not answer a key")
-            text = "StoneReader couldn't read this game"
-        # Don't talk over whatever you've gone to since you pressed it.
-        if self._in_game():
-            self._say(text)
+            answer = "StoneReader couldn't read this game"
+        if not self._in_game():
+            return  # Leave be whatever you've gone to since you pressed it.
+        if isinstance(answer, str):
+            self._say(answer)
+        elif not self._show(answer):
+            self._say("Windows kept StoneReader's list in the background")
 
 
 def speaker() -> Callable[[str], None]:

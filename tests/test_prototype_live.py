@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -15,8 +14,9 @@ from hearthstone.enums import FormatType, GameTag, Zone
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.keys import GameKeys, Key
-from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_played
+from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.logs import Deck
+from stonereader.prototype.pages import Page, notice
 from stonereader.prototype.table import Table
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
@@ -27,6 +27,7 @@ WIN, REWIND, BATTLEGROUNDS = (
 DATA = json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8"))
 DATA += [{"id": "X1", "name": "From the Depths", "cost": 3, "collectible": True}]
 DATA += [{"id": "X2", "name": "Blacksmithing Hammer", "cost": 4, "collectible": True}]
+DATA += [{"id": "GAME_005", "name": "The Coin", "cost": 0}]
 for number, card in enumerate(DATA, 1):
     card["dbfId"] = number
 CARDS = Cards(DATA)
@@ -46,7 +47,7 @@ def deck_code() -> str:
     return write_deckstring(pairs + singles, [numbers["Deathwing"]], FormatType.FT_WILD)
 
 
-def during(tmp_path: Path, log: str, question: Callable[[LiveGame], str]) -> str:
+def during[T](tmp_path: Path, log: str, question: Callable[[LiveGame], T]) -> T | str:
     """Ask while Hearthstone has written this much of its log."""
     session = tmp_path / "Hearthstone_2026_01_02_21_00_00"
     session.mkdir()
@@ -121,42 +122,62 @@ def test_a_card_the_opponent_took_is_gone_once_they_show_it(tmp_path: Path) -> N
     assert ", Crowd Control, " in said
 
 
-def test_a_card_they_showed_and_still_hold_is_told(tmp_path: Path) -> None:
+def _hand(tmp_path: Path, log: str) -> Page:
+    page = during(tmp_path, log, opponent_hand)
+    assert isinstance(page, Page)
+    return page
+
+
+def test_the_hand_tells_how_long_each_card_was_held(tmp_path: Path) -> None:
+    turn = WIN.index("Entity=GameEntity tag=TURN value=10")
+
+    page = _hand(tmp_path, WIN[: WIN.index("BLOCK_START BlockType=PLAY", turn)])
+
+    assert page.title == "Opponent's hand, turn 5"
+    assert [row.text for row in page.rows] == [
+        "10 cards in hand, 30 in deck",
+        "2 cards held since the mulligan",
+        "The Coin",
+        "Held since turn 2",
+        "Created by Scion of Insight, held since turn 2",
+        "2 cards held since turn 3",
+        "Held since turn 4",
+        "Created by Elise the Navigator, held since turn 4",
+        "Drawn this turn",
+    ]
+    assert page.rows[4].details.startswith("Scion of Insight, ")
+
+
+def test_a_card_they_showed_and_still_hold_is_named(tmp_path: Path) -> None:
     # Sketchy Information drew it, and the log hid it again.
     played = "BLOCK_START BlockType=PLAY Entity=[entityName=Scourge Illusionist"
 
-    said = during(tmp_path, REWIND[: REWIND.index(played)], opponent_played)
+    page = _hand(tmp_path, REWIND[: REWIND.index(played)])
 
-    assert said.endswith(". You know they hold Scourge Illusionist")
+    assert "Scourge Illusionist, held since turn 4" in [row.text for row in page.rows]
 
 
-def test_what_the_opponent_played_comes_latest_first(tmp_path: Path) -> None:
-    said = during(tmp_path, WIN[: WIN.rindex("value=COMPLETE")], opponent_played)
-
-    assert said == (
-        "Opponent has played 11 cards, latest first: Blackwing Experiment, "
-        "2 Gruesome Nightmare, 2 Scion of Insight, Dreadhound Handler, "
-        "Glacial Advance, Spinel Spellstone, Terror Run, Elise the Navigator, "
-        "Chillfallen Baron"
+def test_a_rewind_takes_back_what_the_play_did_to_their_hand(tmp_path: Path) -> None:
+    undo = REWIND.rindex("\n", 0, REWIND.index("BlockType=GAME_RESET")) + 1
+    play = REWIND.rindex("BLOCK_START BlockType=PLAY", 0, undo)
+    # The next block starts once the whole table has been sent again.
+    sent = REWIND.index("BLOCK_START", REWIND.index("RESET_GAME"))
+    # Have the play take one of their cards out of their hand and back, and show it.
+    stamp = "D 21:33:26.2002528 GameState.DebugPrintPower() -"
+    shown = (
+        f"{stamp}     TAG_CHANGE Entity=63 tag=ZONE value=PLAY \n"
+        f"{stamp}     SHOW_ENTITY - Updating Entity=63 CardID=X1\n"
+        f"{stamp}         tag=ZONE value=HAND\n"
     )
+    for folder in ("before", "played", "undone"):
+        (tmp_path / folder).mkdir()
 
+    before = _hand(tmp_path / "before", REWIND[:play])
+    played = _hand(tmp_path / "played", REWIND[:undo] + shown)
+    undone = _hand(tmp_path / "undone", REWIND[:undo] + shown + REWIND[undo:sent])
 
-def test_a_rewound_card_counts_once(tmp_path: Path) -> None:
-    # The one that was rewound was on the board. Have it played from hand.
-    from_hand = re.sub(
-        r"(FULL_ENTITY.* CardID=END_000p\n(?:.*tag=(?!ZONE ).*\n)*.*tag=ZONE value=)PLAY",
-        r"\1HAND",
-        REWIND[: REWIND.rindex("BlockType=GAME_RESET") + 200_000],
-    )
-
-    said = during(tmp_path, from_hand, opponent_played)
-
-    assert said == (
-        "Opponent has played 13 cards, latest first: 3 Masked Reveler, "
-        "Blessing of the Bronze, Eventuality, Serrated Bone Spike, Preparation, "
-        "Scourge Illusionist, Sketchy Information, 2 Gone Fishin', Ghostly Strike, "
-        "Stick Up. You know they hold Blessing of the Bronze"
-    )
+    assert "From the Depths, returned this turn" in [row.text for row in played.rows]
+    assert undone == before
 
 
 def test_keys_say_when_they_have_nothing_to_tell(tmp_path: Path) -> None:
@@ -227,18 +248,33 @@ def test_keys_are_held_only_in_hearthstone(
 ) -> None:
     windows, frame, said, where = _Windows(), wx.Frame(None), [], ["Hearthstone"]
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
-    keys = [Key("L", "deck", lambda: "3 cards left"), Key("P", "played", _broken)]
-    held = GameKeys(frame, keys, said.append, lambda: where[0] == "Hearthstone")
+    keys = [
+        Key("L", "deck", lambda: "3 cards left"),
+        Key("P", "hand", lambda: notice("2 cards in hand")),
+        Key("X", "broken", _broken),
+    ]
+    held = GameKeys(
+        frame,
+        keys,
+        said.append,
+        lambda _page: False,  # As if Windows refused.
+        lambda: where[0] == "Hearthstone",
+    )
 
     held.check()
     windows.press(frame, "L")
     windows.press(frame, "P")
+    windows.press(frame, "X")
     where[0] = "Notepad"
     windows.press(frame, "L")
     held.check()
     windows.press(frame, "L")
 
-    assert said == ["3 cards left", "StoneReader couldn't read this game"]
+    assert said == [
+        "3 cards left",
+        "Windows kept StoneReader's list in the background",
+        "StoneReader couldn't read this game",
+    ]
     assert windows.held == {}
     frame.Destroy()
 
@@ -249,7 +285,7 @@ def test_a_key_another_program_has_is_told_once_and_listed(
     frame, said, in_game = wx.Frame(None), [], [True]
     monkeypatch.setattr("stonereader.prototype.keys._user32", _Windows(taken="L"))
     keys = [Key("L", "the deck", str), Key("P", "the plays", str)]
-    held = GameKeys(frame, keys, said.append, lambda: in_game[0])
+    held = GameKeys(frame, keys, said.append, lambda _page: True, lambda: in_game[0])
 
     for now in (True, False, True):
         in_game[0] = now

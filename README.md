@@ -31,10 +31,12 @@ uv run python -m stonereader.prototype
   played last is first. A deck reads by mana cost, and Page Up and Page Down move
   from one cost to the next.
 - While you're in Hearthstone, Control+Shift+L tells you the cards left in your
-  deck, and Control+Shift+P what your opponent has played. They cover games with
-  a deck, not Battlegrounds. StoneReader has to be open, and other programs keep
-  these keys whenever Hearthstone isn't in front. If one of them has a key,
-  StoneReader says so. The keys are listed in the Help menu too.
+  deck. Control+Shift+P opens a list of the cards your opponent holds: how long
+  they've had each one, which card created it, and its name if you've seen it.
+  Escape goes back to Hearthstone.
+- Those keys cover games with a deck, not Battlegrounds. StoneReader has to be
+  open, and other programs keep the keys whenever Hearthstone isn't in front. If
+  one of them has a key, StoneReader says so. The Help menu lists the keys too.
 - In the cards tab, type part of a name or any words from the card, such as
   "discover dragon", and press Enter. It finds cards you can put in a deck and
   minions and spells from the Battlegrounds tavern.

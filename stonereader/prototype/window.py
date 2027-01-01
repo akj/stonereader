@@ -19,6 +19,7 @@ from stonereader.prototype.pages import Page, Row, notice
 
 logger = logging.getLogger(__name__)
 
+_user32 = ctypes.WinDLL("user32")
 _TITLE = "StoneReader"
 _MARGIN = 8
 _SW_RESTORE = 9
@@ -224,6 +225,7 @@ class MainFrame(wx.Frame):
         self._load = load
         self._loading = 0
         self._one_load = threading.Lock()
+        self._over_game: PageFrame | None = None
         self._tabs = wx.Notebook(self)
         self.games = _Pages(self._tabs, "&Games", "&Plays")
         self.decks = _Pages(self._tabs, "&Decks", "&Cards")
@@ -249,6 +251,25 @@ class MainFrame(wx.Frame):
             _open(page(), "&Keys", self._tabs)
 
         _add_menu(self, "&Help", (title, show))
+
+    def show_over_game(self, page: Page) -> bool:
+        """Open a page in front of the game, which closing it goes back to.
+
+        Return whether Windows let it come to the front.
+        """
+        game = _user32.GetForegroundWindow()
+        if self._over_game:
+            self._over_game.Destroy()  # It's from earlier in the game.
+        frame = self._over_game = PageFrame(self, page, "&Cards")
+
+        def on_close(event: wx.CloseEvent) -> None:
+            event.Skip()
+            if frame.IsActive():
+                _go_to(game)
+
+        frame.Bind(wx.EVT_CLOSE, on_close)
+        frame.Show()
+        return _go_to(frame.GetHandle())
 
     def refresh(self) -> None:
         """Read everything again in the background, listing games as they come."""
@@ -340,12 +361,15 @@ def _open(page: Page, label: str, tabs: wx.Notebook) -> None:
 
 def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
-    user32 = ctypes.windll.user32
-    window = user32.FindWindowW(None, _TITLE)
-    if user32.IsIconic(window):
-        user32.ShowWindow(window, _SW_RESTORE)
-    if not user32.SetForegroundWindow(window):  # Windows can refuse.
+    if not _go_to(_user32.FindWindowW(None, _TITLE)):
         wx.MessageBox("StoneReader is already open.", _TITLE)
+
+
+def _go_to(window: int) -> bool:
+    """Bring a window to the front, unless Windows refuses."""
+    if _user32.IsIconic(window):
+        _user32.ShowWindow(window, _SW_RESTORE)
+    return bool(_user32.SetForegroundWindow(window))
 
 
 def _add_menu(

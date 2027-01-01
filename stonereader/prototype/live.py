@@ -12,19 +12,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hearthstone import deckstrings
-from hearthstone.enums import BlockType, GameTag, State, Zone
+from hearthstone.enums import BlockType, GameTag, State, Step, Zone
 from hslog import packets
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.games import BATTLEGROUNDS, me
 from stonereader.prototype.logs import Deck, GameLog, current
-from stonereader.prototype.story import revealed
-from stonereader.prototype.table import HIDDEN, Table, entity_id, walk
-from stonereader.prototype.wording import count
+from stonereader.prototype.pages import Page, Row
+from stonereader.prototype.table import HIDDEN, Entity, Table, entity_id, walk
+from stonereader.prototype.wording import capital, count
 
 _NO_GAME = "No game is being played"
-_SECRET = "hidden secret"
-_PLURALS = {HIDDEN: "cards", _SECRET: "hidden secrets"}
+_COIN = "GAME_005"
+
+
+@dataclass(frozen=True)
+class Arrival:
+    """How a card reached the opponent's hand, and in which turn of the game.
+
+    With no turn to tell, ``how`` says it all.
+    """
+
+    how: str
+    turn: int = 0
 
 
 @dataclass
@@ -37,12 +47,12 @@ class LiveGame:
     started: dict[int, str] = field(default_factory=dict)
     # What each of the opponent's cards was when they last showed it to you.
     shown: dict[int, str] = field(default_factory=dict)
-    # Each card the opponent played from hand, and its id if it was shown.
-    played: list[tuple[int, str]] = field(default_factory=list)
+    # How each card last reached the opponent's hand.
+    arrived: dict[int, Arrival] = field(default_factory=dict)
 
 
-def ask(question: Callable[[LiveGame], str], logs_dir: Path, cards: Cards) -> str:
-    """Answer a question about the game being played."""
+def ask[T](question: Callable[[LiveGame], T], logs_dir: Path, cards: Cards) -> T | str:
+    """Answer a question about the game being played, or say why not."""
     log = current(logs_dir)
     if log is None:
         return _NO_GAME
@@ -103,40 +113,77 @@ def deck_left(game: LiveGame) -> str:
     return f"{size}{':' if is_certain else ', out of:'} {_counted(names)}"
 
 
-def opponent_played(game: LiveGame) -> str:
-    """Say which cards your opponent has played, the latest first."""
+def opponent_hand(game: LiveGame) -> Page | str:
+    """List what's known about each card in the opponent's hand, oldest first."""
     table = game.table
-    names = [
-        table.cards.name(card) if card else table.name(table.entity(number))
-        for number, card in reversed(game.played)
-    ]
-    # Only a secret is played face down.
-    names = [_SECRET if name == HIDDEN else name for name in names]
-    text = f"Opponent has played {count(len(names), 'card')}"
-    if names:
-        text += f", latest first: {_counted(names)}"
-    held = [
-        card.card_id or game.shown.get(card.id, "")
-        for card in table.in_zone(False, Zone.HAND)
-    ]
-    if any(held):
-        text += f". You know they hold {_counted(map(table.cards.name, filter(None, held)))}"
-    return text
+    if table.game.tag(GameTag.STEP) <= Step.BEGIN_MULLIGAN:
+        return "The mulligan isn't over yet"
+    hand = table.in_zone(False, Zone.HAND)
+    deck = len(table.in_zone(False, Zone.DECK))
+    size = f"{count(len(hand), 'card')} in hand, {deck} in deck"
+    rows = [Row(size, size)]
+    alike = Counter(_held(game, card) for card in hand)
+    for (name, how, details), number in alike.items():
+        text = ", ".join(filter(None, (name, how)))
+        if number > 1:
+            text = f"{number} {text}" if name else f"{number} cards {text}"
+        text = capital(text)
+        rows.append(Row(text, details or text))
+    turn = _round(table.game.tag(GameTag.TURN))
+    return Page(f"Opponent's hand, turn {turn}", rows)
+
+
+def _held(game: LiveGame, card: Entity) -> tuple[str, str, str]:
+    """Return a card's name if it's known, how it got there, and its details."""
+    table = game.table
+    arrival = game.arrived[card.id]
+    how, maker, details = arrival.how, "", ""
+    creator = table.entities.get(card.tag(GameTag.DISPLAYED_CREATOR))
+    if how == "added" and creator is not None and creator.card_id:
+        how = maker = f"created by {table.name(creator)}"
+        details = table.cards.describe(creator.card_id, creator.tags)
+    if arrival.turn:
+        ago = table.game.tag(GameTag.TURN) - arrival.turn
+        if ago < 2:
+            how += " last turn" if ago else " this turn"
+        else:
+            since = f"held since turn {_round(arrival.turn)}"
+            how = f"{maker}, {since}" if maker else since
+    card_id = card.card_id or game.shown.get(card.id, "")
+    if not card_id:
+        return "", how, details
+    return table.cards.name(card_id), how, table.cards.describe(card_id, card.tags)
+
+
+def _round(turn: int) -> int:
+    """Number a turn as its player counts them. The log counts both players'."""
+    return (turn + 1) // 2
 
 
 def follow(log: GameLog, cards: Cards) -> LiveGame:
     game = LiveGame(log.deck, Table(cards, me(log)))
     table = game.table
-    dealing = True
+    dealing = resending = True
+    # What was known before each play, because a Rewind takes the play back.
+    before: dict[int, tuple[dict[int, str], dict[int, Arrival]]] = {}
     for tree in log.trees:
         for top in tree.packets:
             for packet in walk(top):
-                if isinstance(packet, packets.Block):
-                    dealing = False
-                    _block(game, packet)
-                    continue
-                table.apply(packet)
                 number = entity_id(getattr(packet, "entity", None))
+                if isinstance(packet, packets.Block):
+                    dealing = resending = False
+                    if packet.type == BlockType.PLAY:
+                        before[number] = dict(game.shown), dict(game.arrived)
+                    elif packet.type == BlockType.GAME_RESET:
+                        game.shown, game.arrived = before.get(
+                            number, ({}, game.arrived)
+                        )
+                    continue
+                if isinstance(packet, (packets.CreateGame, packets.ResetGame)):
+                    resending = True  # Every card again, where it already was.
+                was = table.entities.get(number) or Entity(number)
+                zone, was_mine = was.zone, table.mine(was)
+                table.apply(packet)
                 card = table.entities.get(number)
                 if card is None:
                     continue
@@ -149,29 +196,37 @@ def follow(log: GameLog, cards: Cards) -> LiveGame:
                 elif not game.started.get(number, "seen"):
                     # Even if it's the opponent who shows it, having taken it.
                     game.started[number] = card.card_id
+                if table.mine(card) or card.zone != Zone.HAND:
+                    continue
+                if resending:
+                    known = Arrival("held since you reconnected, or before")
+                    game.arrived.setdefault(number, known)
+                elif was_mine or zone != Zone.HAND:
+                    _arrive(game, number, zone, was_mine)
     return game
 
 
-def _block(game: LiveGame, block: packets.Block) -> None:
-    table = game.table
-    card = table.entity(block.entity)
-    if block.type == BlockType.GAME_RESET:
-        # A Rewind takes its card back, and it's then played again or not.
-        for number, (entity, _) in reversed([*enumerate(game.played)]):
-            if entity == card.id:
-                del game.played[number]
-                break
-    elif (
-        block.type == BlockType.PLAY
-        and card.zone == Zone.HAND
-        and card.tag(GameTag.CONTROLLER) not in (0, table.me)
-    ):
-        game.played.append((card.id, card.card_id or revealed(block, card)))
+def _arrive(game: LiveGame, number: int, zone: int, was_mine: bool) -> None:
+    """Note how a card reached the opponent's hand, from where it was before."""
+    step = game.table.game.tag(GameTag.STEP)
+    if step > Step.BEGIN_MULLIGAN:
+        hows: dict[int, str] = {Zone.DECK: "drawn", Zone.PLAY: "returned"}
+        how = "taken from you" if was_mine else hows.get(zone, "added")
+        arrival = Arrival(how, game.table.game.tag(GameTag.TURN))
+    elif zone != Zone.DECK:
+        # Only the Coin comes from anywhere else, and always hidden.
+        game.shown[number] = _COIN
+        arrival = Arrival("")
+    elif step == Step.BEGIN_MULLIGAN:
+        arrival = Arrival("held since the mulligan")
+    else:
+        arrival = Arrival("kept from their opening hand")
+    game.arrived[number] = arrival
 
 
 def _counted(names: Iterable[str]) -> str:
     """Say each name once with how many, in the order they come."""
     return ", ".join(
-        f"{number} {_PLURALS.get(name, name)}" if number > 1 else name
+        f"{number} {'cards' if name == HIDDEN else name}" if number > 1 else name
         for name, number in Counter(names).items()
     )

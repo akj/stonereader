@@ -12,8 +12,8 @@ from stonereader.prototype.cards import load_cards
 from stonereader.prototype.decks import load_decks
 from stonereader.prototype.games import load_games, save_logs
 from stonereader.prototype.keys import GameKeys, Key, in_hearthstone, speaker
-from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_played
-from stonereader.prototype.pages import notice
+from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
+from stonereader.prototype.pages import Page, notice
 from stonereader.prototype.window import Library, MainFrame, show_running
 from stonereader.services._hs_install import detect_install
 from stonereader.services._logging_config import configure_logging
@@ -44,7 +44,7 @@ def _load() -> Library:
     )
 
 
-def _ask(frame: MainFrame, question: Callable[[LiveGame], str]) -> str:
+def _ask(frame: MainFrame, question: Callable[[LiveGame], str | Page]) -> str | Page:
     if frame.library is None:
         return "StoneReader isn't ready yet"
     logs = _logs_dir()
@@ -70,9 +70,9 @@ def main() -> None:
     frame = MainFrame(_load)
     keys = [
         Key("L", "the cards left in your deck", partial(_ask, frame, deck_left)),
-        Key("P", "what your opponent played", partial(_ask, frame, opponent_played)),
+        Key("P", "the cards your opponent holds", partial(_ask, frame, opponent_hand)),
     ]
-    held = GameKeys(frame, keys, speaker(), in_hearthstone)
+    held = GameKeys(frame, keys, speaker(), frame.show_over_game, in_hearthstone)
     frame.add_help("&Keys during a game", held.page)
     frame.Show()
     app.MainLoop()

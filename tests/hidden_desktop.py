@@ -29,8 +29,10 @@ _GENERIC_ALL = 0x10000000
 _CREATE_UNICODE_ENVIRONMENT = 0x400
 _EVENT_OBJECT_FOCUS = 0x8005
 _WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x10, 0x100, 0x101, 0x102
+_WM_HOTKEY = 0x312
 _LB_GETTEXT, _LB_GETTEXTLEN = 0x189, 0x18A
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
+_GA_ROOT = 2
 
 _WinEvent = ctypes.WINFUNCTYPE(
     None,
@@ -116,6 +118,7 @@ class App:
     def __init__(self) -> None:
         self.heard: list[str] = []
         self._thread = 0
+        self._main = wintypes.HWND()
 
     def type(self, text: str) -> None:
         focus = self._focus()
@@ -136,6 +139,11 @@ class App:
         focus, pressed = self._focus(), 1 | (key in _EXTENDED) << 24
         _user32.PostMessageW(focus, _WM_KEYDOWN, key, pressed)
         _user32.PostMessageW(focus, _WM_KEYUP, key, pressed | 0xC0000000)
+
+    def hotkey(self, number: int) -> None:
+        """Answer a hotkey the way Windows would. ``heard`` starts over."""
+        self.heard.clear()
+        _user32.PostMessageW(self._main, _WM_HOTKEY, number, 0)
 
     def wait_for(self, start: str, seconds: float = 15) -> str:
         """Return the first thing heard that starts this way, once it's heard."""
@@ -170,6 +178,8 @@ class App:
         _time: int,
     ) -> None:
         self._thread = thread
+        if not self._main:
+            self._main = wintypes.HWND(_user32.GetAncestor(window, _GA_ROOT))
         self.heard.append(_text(wintypes.HWND(window), child))
 
 
