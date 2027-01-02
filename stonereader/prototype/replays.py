@@ -155,7 +155,7 @@ def _page(path: Path, cards: Cards) -> GamePage:
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
     if not all(map(_adds_up, log.trees)):
-        raise ValueError("it doesn't agree with itself on who's who")
+        raise ValueError("it isn't one game for two players, or it's damaged")
     # A file that's cut short can still start like a game.
     if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
         raise ValueError("nothing happens in this game")
@@ -164,7 +164,7 @@ def _page(path: Path, cards: Cards) -> GamePage:
 
 
 def _adds_up(tree: Any) -> bool:
-    """Return whether a game has two players, and says who's who twice alike.
+    """Return whether this is one game for two, and says who's who twice alike.
 
     Nothing else in it shows that a file is damaged.
     """
@@ -188,7 +188,8 @@ def _adds_up(tree: Any) -> bool:
         tags = known.get(place, {})
         said.append((place, tags.get(GameTag.CARDTYPE), tags.get(GameTag.CONTROLLER)))
     return (
-        len(players) == 2
+        not any(isinstance(each, CreateGame) for each in rest)
+        and len(players) == len({player.player_id for player in players}) == 2
         and right == said
         and all(tags.get(GameTag.ENTITY_ID, place) == place for place, tags in listed)
     )

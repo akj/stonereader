@@ -211,15 +211,17 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
 
 # The start of the game says each of these twice, apart from who else is there.
 WHO_IS_WHO = {
-    "the game's place": ('<GameEntity id="1"', '<GameEntity id="5"'),
+    "the game's place": ('<GameEntity id="1"', '<GameEntity id="257"'),
     "what the game is": ('tag="202" value="1"', 'tag="202" value="3"'),
-    "a player's place": ('<Player id="2"', '<Player id="6"'),
+    "a player's place": ('<Player id="2"', '<Player id="258"'),
     "a player's number": ('playerID="2"', 'playerID="5"'),
     "what a player is": ('tag="202" value="2"', 'tag="202" value="3"'),
     "a player's hero": ('tag="27" value="82"', 'tag="27" value="83"'),
     "whose hero it is": ('tag="27" value="82"', 'tag="27" value="84"'),
     "a card's place": ('<FullEntity id="4"', '<FullEntity id="5"'),
     "a third player": ('(<Player id="3".*?</Player>)', r"\1\1"),
+    "another game in it": ("(<GameEntity.*?</GameEntity>)(.*?)<F", r"\1\2\1<F"),
+    "one player twice": ('<Player id="2".*?(<Player id="3".*?</Player>)', r"\1\1"),
 }
 
 

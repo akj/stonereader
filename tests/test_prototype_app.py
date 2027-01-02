@@ -296,6 +296,17 @@ __main__.main()
 """
 
 
+def _refresh(app: App, rows: int) -> None:
+    """Load everything again, and wait for the last game.
+
+    Until then, another can go in above the first before its text is read here.
+    """
+    app.press(F5)
+    app.wait_for("")
+    _wait_until(lambda: app.rows() == rows)
+    app.wait_for("")
+
+
 def _open_replays(session: Path, app: App) -> None:
     app.wait_for("Won against Death Knight")
     for played in ("January 3, 9:26 PM", "January 1, 9:26 PM"):
@@ -315,20 +326,16 @@ def _open_replays(session: Path, app: App) -> None:
     name = hashlib.sha256(whole).hexdigest()[:32]
     copy = session.parents[2] / "home" / ".stonereader" / "files" / name
     copy.write_bytes(b"damaged")
-    app.press(F5)
-    app.wait_for("Won against Death Knight")
-    _wait_until(lambda: app.rows() == 3)
+    _refresh(app, rows=3)
     app.press(ord("O"), CTRL)
     app.wait_for("Druid against Rogue. Opponent went")
     app.press(ESCAPE)
     app.wait_for(f"{FROM_A_FILE}January 3, 9:26 PM")
     assert app.rows() == 3
     assert copy.read_bytes() == whole
-    app.press(F5)
-    app.wait_for("Won against Death Knight")
-    # One goes in above this game and one below. You're still on this one when you
-    # come back to the list, and Control by itself says nothing.
-    _wait_until(lambda: app.rows() == 3)
+    _refresh(app, rows=3)
+    # Your own game came first, then one above it and one below. You're still on yours
+    # when you come back to the list, and Control by itself says nothing.
     app.press(CTRL)
     app.stays_quiet()
     app.press(ENTER)
@@ -336,9 +343,7 @@ def _open_replays(session: Path, app: App) -> None:
     app.press(ESCAPE)
     app.wait_for("Won against Death Knight")
     assert not any(heard.startswith("From a file") for heard in app.heard)
-    app.press(F5)
-    app.wait_for("Won against Death Knight")
-    _wait_until(lambda: app.rows() == 3)
+    _refresh(app, rows=3)
     # Down goes to the next one even so.
     app.press(DOWN)
     app.wait_for(f"{FROM_A_FILE}January 1, 9:26 PM")
