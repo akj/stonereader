@@ -22,7 +22,8 @@ from pathlib import Path
 
 import wx
 
-from stonereader.prototype import sounds
+from stonereader import __version__
+from stonereader.prototype import sounds, updates
 from stonereader.prototype.cards import CLASSES, COSTS, Cards, Search
 from stonereader.prototype.decks import DeckPage, copied_page, kept_page
 from stonereader.prototype.games import GamePage, Result
@@ -31,6 +32,7 @@ from stonereader.prototype.logs import Deck
 from stonereader.prototype.pages import Card, Page, Row, notice
 from stonereader.prototype.records import Records
 from stonereader.prototype.replays import KINDS, Replays
+from stonereader.prototype.updates import Update
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,7 @@ NOT_READY = "StoneReader isn't ready yet"
 _MARGIN = 8
 _BUSY = "Another program is using the clipboard. Try again."
 _SOUNDS = "Card &sounds\tCtrl+L"
+_UPDATES = "Check for &updates"
 # Finding sounds is over sooner than this, except after Hearthstone changes.
 _SOON_MS = 300
 _SW_RESTORE = 9
@@ -440,6 +443,8 @@ class MainFrame(wx.Frame):
         # What a hotkey opened last, and the window you were in before.
         self._in_front: wx.Frame | None = None
         self._came_from = 0
+        # Says that there's a newer version, once that's known.
+        self._news: Page | None = None
         # As it's in the Decks tab, where it goes when your record changes.
         self._all_decks = Page("All decks", [])
         self._tabs = wx.Notebook(self)
@@ -477,12 +482,110 @@ class MainFrame(wx.Frame):
         self.refresh()
 
     def add_help(self, title: str, page: Callable[[], Page]) -> None:
-        """Offer a page in the Help menu, made fresh each time it's opened."""
+        """Offer a page in the Help menu, made fresh each time it's opened.
+
+        Updates are there too.
+        """
 
         def show() -> None:
             _open(PageFrame(self._tabs, page(), "&Keys"), self._tabs)
 
-        _add_menu(self, "&Help", (title, show))
+        menu = _add_menu(
+            self, "&Help", (title, show), (_UPDATES, self._check_for_updates)
+        )
+        self._update_item = menu.MenuItems[-1]
+
+    def look_for_update(self) -> None:
+        """List a newer version above your games, if there is one. Else say nothing."""
+        threading.Thread(target=self._find_update, daemon=True).start()
+
+    def _check_for_updates(self) -> None:
+        """Look for a newer version, and say what came of it."""
+        if updates.is_installed():
+            self._show_busy("Checking for updates")
+            args = (True,)
+            threading.Thread(target=self._find_update, args=args, daemon=True).start()
+        else:
+            _say(
+                "This StoneReader runs from its source code, so it can't update itself. "
+                "Only an installed one can."
+            )
+
+    def _show_busy(self, doing: str = "") -> None:
+        """Have the menu say what's going on, in place of offering to check."""
+        self._update_item.SetItemLabel(doing or _UPDATES)
+        self._update_item.Enable(not doing)
+
+    def _find_update(self, is_asked: bool = False) -> None:
+        update, answer = None, f"You have the newest StoneReader, {__version__}."
+        try:
+            update = updates.find()
+        except Exception as exc:  # A dropped connection has many names.
+            logger.warning("could not check for updates: %r", exc)
+            answer = f"StoneReader couldn't check for updates: {exc}"
+        wx.CallAfter(self._show_update, update, answer if is_asked else "")
+
+    def _show_update(self, update: Update | None, answer: str) -> None:
+        """List an update. If you asked, offer it, or answer that there's none."""
+        if not self:
+            return
+        if answer:
+            self._show_busy()
+        if update:
+            self._news = notice(
+                f"StoneReader {update.version} is available. To install it, choose "
+                "Check for updates in the Help menu"
+            )
+            self._show_news()
+        if update and answer:
+            self._offer(update)
+        elif answer:
+            _say(answer)
+
+    def _show_news(self) -> None:
+        # While the list only says it's loading, that stays.
+        if self._news and not (self.games.is_waiting or self.games.has(self._news)):
+            self.games.add(self._news)
+
+    def _offer(self, update: Update) -> None:
+        question = (
+            f"StoneReader {update.version} is available. You have {__version__}. "
+            "Download and install it? That can take a few minutes. StoneReader then "
+            "closes, and opens again once the new version is installed."
+        )
+        if _asks(question) and self:
+            self._show_busy(f"Downloading StoneReader {update.version}")
+            args = (update,)
+            threading.Thread(target=self._download, args=args, daemon=True).start()
+
+    def _download(self, update: Update) -> None:
+        try:
+            installer = updates.download(update)
+        except Exception as exc:
+            logger.exception("could not download an update")
+            wx.CallAfter(self._say_not_updated, exc)
+        else:
+            wx.CallAfter(self._install, installer)
+
+    def _install(self, installer: Path) -> None:
+        """Make way for the new version, unless you've closed StoneReader meanwhile."""
+        if not self:
+            return
+        if not self.IsEnabled():  # You have the settings open, or a question.
+            wx.CallLater(_SOON_MS, self._install, installer)
+            return
+        try:
+            updates.install(installer)
+        except OSError as exc:
+            logger.exception("could not start an installer")
+            self._say_not_updated(exc)
+        else:
+            self.Close(force=True)
+
+    def _say_not_updated(self, why: Exception) -> None:
+        if self:
+            self._show_busy()
+            _say(f"StoneReader couldn't update itself: {why}")
 
     def look_up(self) -> str | Page | Search:
         """Return the card or deck you copied, or an empty search for anything else."""
@@ -742,6 +845,7 @@ class MainFrame(wx.Frame):
         """Correct your record, and say so when the other tabs never got anything."""
         if self and loading == self._loading:
             self._update_record()
+            self._show_news()
             if self.decks.is_waiting:
                 self.decks.say("The decks couldn't be loaded")
             self.cards.give_up()

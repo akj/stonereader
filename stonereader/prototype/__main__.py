@@ -1,20 +1,23 @@
 """Entry point for ``python -m stonereader.prototype``."""
 
+import logging
+import os
 import sys
 from collections.abc import Callable
-from functools import partial
+from functools import cache, partial
 from itertools import chain
 from pathlib import Path
 
 import wx
 
-from stonereader.prototype import settings
+from stonereader.prototype import settings, updates
 from stonereader.prototype.cards import load_cards
 from stonereader.prototype.decks import load_decks, load_kept
 from stonereader.prototype.games import load_games, save_logs
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.keys import Hotkeys, Key, in_hearthstone, speaker
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
+from stonereader.prototype.log_config import turn_on
 from stonereader.prototype.pages import Page, notice
 from stonereader.prototype.records import Records
 from stonereader.prototype.replays import Replays
@@ -23,14 +26,43 @@ from stonereader.prototype.settings_window import open_settings
 from stonereader.prototype.window import NOT_READY, Library, MainFrame, show_running
 from stonereader.services._logging_config import configure_logging
 
+logger = logging.getLogger(__name__)
+
 HOME = Path.home() / ".stonereader"
 SAVED_DIR = HOME / "games"
+# Hearthstone's own, which other trackers change too.
+_LOG_CONFIG = Path(os.environ["LOCALAPPDATA"], "Blizzard", "Hearthstone", "log.config")
 
 
 def _logs_dir(chosen: Settings) -> Path | None:
     install = chosen.install()
     logs = install and install / "Logs"
     return logs if logs and logs.is_dir() else None
+
+
+@cache
+def _turn_on_logs() -> list[Page]:
+    """Turn on Hearthstone's logs, and say so until you close StoneReader.
+
+    An error isn't cached, so a refresh tries again.
+    """
+    if not turn_on(_LOG_CONFIG):
+        return []
+    text = (
+        "StoneReader turned on Hearthstone's logs, which it reads your games from. If "
+        "Hearthstone was open, close it and start it again, or your next games won't "
+        "be here"
+    )
+    return [notice(text)]
+
+
+def _logs_on() -> list[Page]:
+    """Turn on Hearthstone's logs, or say why that can't be done."""
+    try:
+        return _turn_on_logs()
+    except (OSError, ValueError) as exc:
+        logger.exception("could not turn on Hearthstone's logs")
+        return [notice(f"StoneReader couldn't turn on Hearthstone's logs: {exc}")]
 
 
 def _save_new() -> list[Page]:
@@ -56,7 +88,7 @@ def _hotkeys() -> dict[str, str]:
 
 
 def _load() -> Library:
-    problems = _save_new()
+    problems = [*_logs_on(), *_save_new()]
     cards = load_cards()
     kept = Kept(HOME)
     replays = Replays(HOME)
@@ -118,6 +150,8 @@ def main() -> None:
     )
     frame.add_help("&Hotkeys", held.page)
     frame.Show()
+    if updates.is_installed():
+        frame.look_for_update()
     app.MainLoop()
 
 
