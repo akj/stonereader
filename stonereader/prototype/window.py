@@ -9,15 +9,20 @@ from __future__ import annotations
 import ctypes
 import logging
 import threading
+from bisect import bisect
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from math import inf
+from pathlib import Path
 
 import wx
 
 from stonereader.prototype.cards import CLASSES, COSTS, Cards
 from stonereader.prototype.decks import DeckPage, kept_page
+from stonereader.prototype.games import GamePage
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.pages import Page, Row, notice
+from stonereader.prototype.replays import KINDS, Replays
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +39,7 @@ class Library:
 
     decks: list[Page]
     kept: Kept
+    replays: Replays
     cards: Cards
     games: Iterable[Page]
 
@@ -137,11 +143,21 @@ class _Rows:
 
 
 class _Pages(wx.Panel):
-    """A list of pages. Enter opens one in its own window."""
+    """A list of pages. Enter opens one in its own window.
 
-    def __init__(self, tabs: wx.Notebook, label: str, rows_label: str) -> None:
+    They're in the order they come, unless ``order`` gives each a number.
+    """
+
+    def __init__(
+        self,
+        tabs: wx.Notebook,
+        label: str,
+        rows_label: str,
+        order: Callable[[Page], float] = lambda _page: 0,
+    ) -> None:
         super().__init__(tabs)
         self._tabs = tabs
+        self._order = order
         self._pages: list[Page] = []
         self.is_waiting = False
         self._rows_label = rows_label
@@ -168,14 +184,16 @@ class _Pages(wx.Panel):
         self.list.show([only_row])
 
     def add(self, *pages: Page) -> None:
-        first = not self._pages
         self.is_waiting = False
-        self._pages += pages
-        titles = [page.title for page in pages]
-        if first:
-            self.list.show(titles)
-        else:
-            self.list.Append(titles)
+        for page in pages:
+            if page in self._pages:
+                continue
+            at = bisect(self._pages, self._order(page), key=self._order)
+            self._pages.insert(at, page)
+            if len(self._pages) == 1:
+                self.list.show([page.title])
+            else:
+                self.list.Insert(page.title, at)
 
     @property
     def selected(self) -> Page | None:
@@ -184,8 +202,7 @@ class _Pages(wx.Panel):
 
     def go_to(self, page: Page) -> None:
         """Show this tab with one page selected, adding it if it's new."""
-        if page not in self._pages:
-            self.add(page)
+        self.add(page)
         # First, or the focus would pass through another row on the way.
         self.list.select(self._pages.index(page))
         self._tabs.SetSelection(self._tabs.FindPage(self))
@@ -302,7 +319,7 @@ class MainFrame(wx.Frame):
         self._one_load = threading.Lock()
         self._over_game: PageFrame | None = None
         self._tabs = wx.Notebook(self)
-        self.games = _Pages(self._tabs, "&Games", "&Plays")
+        self.games = _Pages(self._tabs, "&Games", "&Plays", _newest_first)
         self.decks = _Pages(self._tabs, "&Decks", "&Contents")
         self.cards = _Search(self._tabs)
         self._tabs.AddPage(self.games, "Games")
@@ -312,6 +329,7 @@ class MainFrame(wx.Frame):
         _add_menu(
             self,
             "&File",
+            ("&Open replay files...\tCtrl+O", self._open_files),
             ("&Refresh\tF5", self.refresh),
             ("E&xit\tAlt+F4", self.Close),
         )
@@ -320,11 +338,11 @@ class MainFrame(wx.Frame):
             "&Edit",
             ("&Copy deck code\tCtrl+C", self._copy_code),
             ("&Paste deck code\tCtrl+V", self._paste_code),
-            ("&Remove deck\tDel", self._remove_deck),
+            ("&Remove\tDel", self._remove),
         )
-        # These are for the deck you're on. You can paste one from any tab.
-        self._for_a_deck = menu.MenuItems[0], menu.MenuItems[2]
-        self._enable_deck_items()
+        # You can paste a deck from any tab.
+        self._copy_item, _paste_item, self._remove_item = menu.MenuItems
+        self._enable_items()
         self.games.open_button.SetDefault()
         self.games.list.SetFocus()
         self.refresh()
@@ -370,11 +388,12 @@ class MainFrame(wx.Frame):
         tab = self._tabs.GetPage(event.GetSelection())
         opens = tab.open_button if isinstance(tab, _Pages) else None
         self.SetDefaultItem(opens)  # pyright: ignore[reportArgumentType]
-        self._enable_deck_items()
+        self._enable_items()
 
-    def _enable_deck_items(self) -> None:
-        for item in self._for_a_deck:
-            item.Enable(self._tabs.GetCurrentPage() is self.decks)
+    def _enable_items(self) -> None:
+        tab = self._tabs.GetCurrentPage()
+        self._copy_item.Enable(tab is self.decks)
+        self._remove_item.Enable(tab is not self.cards)
 
     def _copy_code(self) -> None:
         page = self.decks.selected
@@ -403,20 +422,58 @@ class MainFrame(wx.Frame):
         else:
             self.decks.go_to(kept_page(deck, self.library.cards))
 
-    def _remove_deck(self) -> None:
-        page = self.decks.selected
-        if self.library is None or not isinstance(page, DeckPage):
-            _say("Choose a deck to remove.")
-        elif not page.is_kept:
-            _say("This deck is in Hearthstone, so you can only delete it there.")
-        elif _asks(f"Remove {page.deck.name}? StoneReader has no other copy."):
-            try:
+    def _remove(self) -> None:
+        tab = self.decks if self._tabs.GetCurrentPage() is self.decks else self.games
+        match tab.selected:
+            case DeckPage(is_kept=True) as page:
+                question = f"Remove {page.deck.name}? StoneReader has no other copy."
+            case GamePage(file=Path()) as page:
+                question = "Remove this game? The file you opened stays where it is."
+            case _:
+                _say(
+                    "You can remove decks you pasted and games you opened from a file."
+                )
+                return
+        if self.library is None or not _asks(question):
+            return
+        try:
+            if isinstance(page, DeckPage):
                 self.library.kept.remove(page.deck)
+            elif page.file:
+                self.library.replays.remove(page.file)
+        except Exception as exc:
+            logger.exception("could not remove %s", page.title)
+            _say(f"StoneReader could not remove this: {exc}")
+        else:
+            tab.remove(page)
+
+    def _open_files(self) -> None:
+        if self.library is None:
+            _say("StoneReader is still loading.")
+        elif paths := _choose_files(self):
+            args = paths, self.library
+            threading.Thread(target=self._read_files, args=args, daemon=True).start()
+
+    def _read_files(self, paths: list[Path], library: Library) -> None:
+        opened: list[Page] = []
+        problems = []
+        for path in paths:
+            try:
+                opened.append(library.replays.open(path, library.cards))
             except Exception as exc:
-                logger.exception("could not remove a deck")
-                _say(f"StoneReader could not remove this deck: {exc}")
-            else:
-                self.decks.remove(page)
+                problems.append(f"StoneReader could not open {path.name}: {exc}.")
+        wx.CallAfter(self._show_opened, opened, problems)
+
+    def _show_opened(self, opened: list[Page], problems: list[str]) -> None:
+        if not self:
+            return
+        self.games.add(*opened)
+        if opened:
+            self.games.go_to(opened[0])
+        if problems:
+            _say("\n".join(problems))
+        elif len(opened) == 1:
+            self.games.open_selected()
 
     def _work(self, loading: int) -> None:
         # Loading saves games too, which two loads mustn't do at once.
@@ -497,6 +554,21 @@ def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
     if not _go_to(_user32.FindWindowW(None, _TITLE)):
         _say("StoneReader is already open.")
+
+
+def _newest_first(page: Page) -> float:
+    """Order games by when they were played, after anything that isn't a game."""
+    return -page.started.timestamp() if isinstance(page, GamePage) else -inf
+
+
+def _choose_files(parent: wx.Window) -> list[Path]:
+    kinds = ";".join(KINDS)
+    style = wx.FD_OPEN | wx.FD_FILE_MUST_EXIST | wx.FD_MULTIPLE
+    with wx.FileDialog(
+        parent, "Open replay files", wildcard=f"Replay files|{kinds}", style=style
+    ) as dialog:
+        chosen = dialog.ShowModal() == wx.ID_OK
+        return [Path(path) for path in dialog.GetPaths()] if chosen else []
 
 
 def _say(text: str) -> None:

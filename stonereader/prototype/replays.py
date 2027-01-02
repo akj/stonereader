@@ -1,0 +1,135 @@
+"""Opens replay files from other programs, and keeps a copy of each one.
+
+There are two kinds. HSReplay is XML. Hearthstone Deck Tracker's is a ZIP with
+the game's own log in it. Games the old app saved are kept the same way.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import shutil
+import zipfile
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from threading import Lock
+from xml.etree import ElementTree
+
+from hearthstone.enums import GameTag
+from hsreplay.document import HSReplayDocument
+
+from stonereader.prototype.cards import Cards
+from stonereader.prototype.files import old_app
+from stonereader.prototype.games import GamePage, read_game
+from stonereader.prototype.logs import GameLog, lone_game
+from stonereader.prototype.pages import notice
+
+logger = logging.getLogger(__name__)
+
+KINDS = ("*.hsreplay", "*.xml", "*.hdtreplay")
+_LOG = "output_log.txt"
+
+
+class Replays:
+    """The replay files StoneReader has a copy of, each once."""
+
+    def __init__(self, home: Path) -> None:
+        self._home = home
+        self._folder = home / "files"
+        self._lock = Lock()
+
+    def load(self, cards: Cards) -> Iterator[GamePage]:
+        for path in self._kept():
+            try:
+                yield _page(path, cards)
+            except Exception as exc:
+                logger.exception("could not read %s", path)
+                text = f"StoneReader could not read this file: {exc!r}"
+                page = notice(text, "From a file, Unreadable game")
+                yield GamePage(page.title, page.rows, _written(path), path)
+
+    def open(self, path: Path, cards: Cards) -> GamePage:
+        """Read a game from a file and keep it. Without a game it raises ValueError."""
+        try:
+            page = _page(path, cards)
+        except OSError:
+            raise
+        except Exception as exc:
+            logger.warning("could not open %s: %r", path, exc)
+            raise ValueError("it isn't a replay, or it's damaged") from exc
+        kept = self._kept()
+        copy = self._folder / _name(path)
+        if copy not in kept:
+            _copy(path, copy)
+        return replace(page, file=copy)
+
+    def remove(self, file: Path) -> None:
+        """Delete a copy. The file it came from isn't touched."""
+        file.unlink()
+
+    def _kept(self) -> list[Path]:
+        with self._lock:
+            if not self._folder.exists():
+                self._bring_over()
+        return [each for each in self._folder.iterdir() if each.suffix != ".partial"]
+
+    def _bring_over(self) -> None:
+        """Copy the games the old app saved, once. Then you can remove them too."""
+        partial = self._folder.with_name(f"{self._folder.name}.partial")
+        partial.mkdir(parents=True, exist_ok=True)
+        for (saved,) in old_app(self._home, "SELECT file_path FROM replays"):
+            path = Path(saved)
+            if path.exists():
+                _copy(path, partial / _name(path))
+        partial.replace(self._folder)
+
+
+def _name(path: Path) -> str:
+    """Name a copy by what's in it, so the same game is never kept twice."""
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return f"{digest[:32]}{path.suffix.lower()}"
+
+
+def _copy(path: Path, copy: Path) -> None:
+    partial = copy.with_name(f"{copy.name}.partial")
+    shutil.copy2(path, partial)
+    partial.replace(copy)
+
+
+def _written(path: Path) -> datetime:
+    return datetime.fromtimestamp(path.stat().st_mtime)
+
+
+def _page(path: Path, cards: Cards) -> GamePage:
+    log = _read_log(path) if zipfile.is_zipfile(path) else _read_xml(path)
+    # A reconnect makes it two, but still the same game.
+    seeds = {dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees}
+    if len(seeds) != 1:
+        raise ValueError(f"{len(seeds)} games in a file")
+    page = read_game(log, cards)
+    return replace(page, title=f"From a file, {page.title}", file=path)
+
+
+def _read_log(path: Path) -> GameLog:
+    with zipfile.ZipFile(path) as packed:
+        written = datetime(*packed.getinfo(_LOG).date_time)
+        return lone_game(packed.read(_LOG), written)
+
+
+def _read_xml(path: Path) -> GameLog:
+    xml = ElementTree.parse(path)
+    # The library writes these, but doesn't read them back.
+    about = next(xml.iter("Game")).attrib
+    # It's said to be UTC, but it's the time it was where the game was played.
+    at = about.get("ts")
+    started = datetime.fromisoformat(at).replace(tzinfo=None) if at else _written(path)
+    return GameLog(
+        started=started,
+        deck=None,
+        watched=False,
+        trees=tuple(HSReplayDocument.from_xml(xml).to_packet_tree()),
+        game_type=int(about.get("type", 0)),
+        format_type=int(about.get("format", 0)),
+    )

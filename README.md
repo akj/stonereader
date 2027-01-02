@@ -27,6 +27,11 @@ uv run python -m stonereader.prototype
 - Tab moves to the details of the selected play: card text, both boards and
   your hand. A Battlegrounds fight has every attack there, and a round has the
   leaderboard. Escape goes back to the list.
+- Control+O opens replay files from other programs: HSReplay (`.hsreplay` and
+  `.xml`) and Hearthstone Deck Tracker (`.hdtreplay`). StoneReader keeps a copy, so
+  the game stays in your games list, marked as from a file. It doesn't count in
+  your record. Delete removes it from the list, and leaves the file you opened
+  where it is. Games you saved in the old StoneReader are in the list too.
 - Decks come from Hearthstone, which lists them each time you log in. The one you
   played last is first. A deck reads by mana cost, and Page Up and Page Down move
   from one cost to the next.

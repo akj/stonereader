@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import time
+import zipfile
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -25,6 +26,7 @@ from tests.hidden_desktop import (
     F5,
     SHIFT,
     TAB,
+    UP,
     drive,
 )
 
@@ -109,6 +111,15 @@ def _wait_until(done: Callable[[], bool]) -> None:
     while not done():
         assert time.monotonic() < until
         time.sleep(0.05)
+
+
+def _hears(app: App, key: int, start: str) -> bool:
+    """Press a key, and say whether that led to a row that starts this way."""
+    app.press(key)
+    try:
+        return bool(app.wait_for(start, seconds=0.5))
+    except AssertionError:  # It may still be on its way.
+        return False
 
 
 def _look_back(session: Path, app: App) -> None:
@@ -258,6 +269,50 @@ def test_a_deck_can_be_copied_pasted_and_removed(tmp_path: Path) -> None:
     clipboard.write_text(f"### Shared\n# Class: Warrior\n{code}\n")
 
     run(tmp_path, _copy_and_paste_decks, ("-c", _WITH_A_CLIPBOARD, str(clipboard)))
+
+
+# The app, with a file already picked from the window that asks which to open.
+_WITH_A_FILE = """
+import sys
+from pathlib import Path
+from stonereader.prototype import __main__, window
+
+window._choose_files = lambda _parent: [Path(each) for each in sys.argv[1:]]
+__main__.main()
+"""
+
+
+def _open_a_replay(_session: Path, app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    app.press(ESCAPE)
+    app.wait_for("From a file, Won against Rogue")
+    app.press(F5)
+    app.wait_for("Won against Death Knight")
+    # It was played later than the one already there, so it goes above it.
+    _wait_until(lambda: _hears(app, UP, "From a file, Won against Rogue"))
+    app.press(DELETE)
+    app.wait_for("&No")
+    app.press(LEFT)
+    app.wait_for("&Yes")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+
+
+def test_a_replay_file_opens_stays_and_can_be_removed(tmp_path: Path) -> None:
+    log = gzip.decompress((FIXTURES / "ranked_rewind.log.gz").read_bytes())
+    file = tmp_path / "friend.hdtreplay"
+    with zipfile.ZipFile(file, "w") as packed:
+        ended = zipfile.ZipInfo("output_log.txt", (2026, 1, 3, 21, 50, 0))
+        packed.writestr(ended, log)
+
+    run(tmp_path, _open_a_replay, ("-c", _WITH_A_FILE, str(file)))
+
+    assert file.exists()
+    assert [*(tmp_path / "home" / ".stonereader" / "files").iterdir()] == []
 
 
 def _look_at_their_hand(session: Path, app: App) -> None:

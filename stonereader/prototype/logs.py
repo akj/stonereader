@@ -178,6 +178,16 @@ def _by_game(folder: Path) -> Iterator[list[_Stretch]]:
         yield [*again][::-1]
 
 
+def lone_game(log: bytes, written: datetime) -> GameLog:
+    """Read a game whose log was saved by itself, within a day of its start."""
+    first = next(_starts(log), None)
+    if first is None:
+        raise ValueError("no game in this log")
+    stamp = first[1].decode("utf-8", "replace")
+    [started] = _dated(written - timedelta(days=1), [stamp])
+    return _read([_Stretch(started, b"", deck=None, log=log)])
+
+
 def current(logs_dir: Path) -> GameLog | None:
     """Return the last game in the newest session, over or not."""
     found = sessions(logs_dir)

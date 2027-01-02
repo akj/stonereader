@@ -7,15 +7,13 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
-from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from hearthstone import deckstrings
 
-from stonereader.prototype.files import write
+from stonereader.prototype.files import old_app, write
 from stonereader.prototype.logs import Deck
 from stonereader.prototype.wording import day
 
@@ -27,15 +25,18 @@ _NAME = re.compile(r"^[ \t]*###[ \t]*(\S.*?)\s*$", re.MULTILINE)
 class Kept:
     """The kept decks, in the order they came."""
 
-    def __init__(self, folder: Path) -> None:
-        self._path = folder / "decks.json"
-        self._old_app = folder / "stonereader.db"
+    def __init__(self, home: Path) -> None:
+        self._home = home
+        self._path = home / "decks.json"
 
     def decks(self) -> list[Deck]:
         try:
             saved = json.loads(self._path.read_bytes())
         except FileNotFoundError:  # You haven't pasted or removed one yet.
-            return self._from_old_app()
+            found = old_app(
+                self._home, "SELECT name, deckstring FROM decks ORDER BY id"
+            )
+            return [Deck(name, code, number="") for name, code in found]
         if not isinstance(saved, list):
             raise ValueError("decks.json isn't a list")
         return [_saved(each) for each in saved]
@@ -60,15 +61,6 @@ class Kept:
     def _save(self, decks: list[Deck]) -> None:
         saved = [{"name": deck.name, "code": deck.code} for deck in decks]
         write(self._path, json.dumps(saved, indent=1).encode())
-
-    def _from_old_app(self) -> list[Deck]:
-        if not self._old_app.exists():
-            return []
-        # Immutable, so that SQLite doesn't even leave a lock beside it.
-        database = f"{self._old_app.as_uri()}?mode=ro&immutable=1"
-        with closing(sqlite3.connect(database, uri=True)) as old:
-            found = old.execute("SELECT name, deckstring FROM decks ORDER BY id")
-            return [Deck(name, code, number="") for name, code in found]
 
 
 def _saved(each: Any) -> Deck:
