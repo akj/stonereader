@@ -190,17 +190,24 @@ def _another_zip(path: Path) -> Path:
 TWO = REWIND + WIN
 # It stops right where the first card would be played.
 START = WIN[: WIN.rindex("\n", 0, WIN.index("BLOCK_START BlockType=PLAY")) + 1]
-# And here right after that line, before the card is out of your hand.
-FIRST_PLAY = WIN[: WIN.index("\n", len(START)) + 1]
+# And here two lines later, before the card is out of your hand.
+FIRST_PLAY = "".join(WIN.splitlines(keepends=True)[: START.count("\n") + 2])
 DAMAGED: dict[str, Callable[[Path], Path]] = {
     "no game": _xml(""),
     "half a file": lambda path: _half(hsreplay(path, WIN)),
     "another ZIP": _another_zip,
     "an empty log": lambda path: hdtreplay(path, ""),
     "only the start of a play": lambda path: hdtreplay(path, FIRST_PLAY),
-    "only the start of a play, in XML": lambda path: hsreplay(path, FIRST_PLAY),
-    "a player with the other's number": lambda path: _changed(
-        hsreplay(path, WIN), 'playerID="2"', 'playerID="1"'
+    "only the start of a play, in XML": lambda path: hsreplay(
+        path, FIRST_PLAY[: FIRST_PLAY.rindex("\n", 0, -1) + 1]
+    ),
+    "a player with another number than it says": lambda path: _changed(
+        hsreplay(path, WIN), 'playerID="2"', 'playerID="5"'
+    ),
+    "a player with another place than it says": lambda path: _changed(
+        hsreplay(path, WIN),
+        r'<Player id="2"([^>]*)>',
+        rf'<Player id="6"\1><Tag tag="{int(GameTag.ENTITY_ID)}" value="2"/>',
     ),
     "a player with the other's place": lambda path: _changed(
         hsreplay(path, WIN), '<Player id="3"', '<Player id="2"'

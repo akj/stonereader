@@ -164,13 +164,14 @@ def _page(path: Path, cards: Cards) -> GamePage:
 
 
 def _has_two_players(players: list[Any]) -> bool:
-    """Return whether these are two, each with a number that its own tags agree with."""
-    numbers = {
-        player.player_id
-        for player in players
-        if dict(player.tags).get(GameTag.CONTROLLER) == player.player_id
-    }
-    places = {entity_id(player.entity) for player in players}
+    """Return whether these are two, each with numbers that their own tags agree with."""
+    numbers, places = set(), set()
+    for player in players:
+        tags, place = dict(player.tags), entity_id(player.entity)
+        if tags.get(GameTag.CONTROLLER) == player.player_id:
+            numbers.add(player.player_id)
+        if tags.get(GameTag.ENTITY_ID, place) == place:
+            places.add(place)
     return len(players) == len(numbers) == len(places) == 2
 
 
