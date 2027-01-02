@@ -10,7 +10,8 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Mapping
-from functools import cached_property
+from itertools import chain
+from math import inf
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,14 @@ CARDS_URL = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json"
 CACHE_PATH = Path.home() / ".stonereader" / "cards.json"
 _MAX_AGE_SECONDS = 24 * 60 * 60
 _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
+# The facts about a card that are used here, by what each should be.
+_TEXTS = {"id", "name", "type", "set", "text", "flavor", "rarity"}
+_TEXTS |= {"cardClass", "spellSchool"}
+_NUMBERS = {"dbfId", "cost", "attack", "health", "durability", "techLevel"}
+_LISTS = {"classes", "races"}
+# What you can filter by. The last cost has every higher one too.
+CLASSES = sorted(CARD_CLASS_NAMES.values())
+COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
 
 
 class Cards:
@@ -34,6 +43,8 @@ class Cards:
     def __init__(self, cards: list[dict[str, Any]]) -> None:
         self._cards = {card["id"]: card for card in cards}
         self._ids = {card["dbfId"]: card["id"] for card in cards if "dbfId" in card}
+        # This takes a while, so it's done as cards load, not at the first search.
+        self._playable = self._find_playable()
 
     def __bool__(self) -> bool:
         return bool(self._cards)
@@ -58,27 +69,37 @@ class Cards:
         card_class = self._cards.get(card_id, {}).get("cardClass", "")
         return CARD_CLASS_NAMES.get(card_class, "unknown class")
 
-    def search(self, words: str) -> list[Row]:
-        """Return the cards that have every word, names that fit best first."""
+    def search(self, words: str, *filters: str) -> list[Row]:
+        """Return the cards that have every word and fit every filter.
+
+        Names that fit best come first. Without words, the cheapest cards do.
+        """
         spelled = _spelled(words)
-        if not re.search(r"\w", spelled):
+        if not re.search(r"\w", spelled) and (words or not filters):
             return []
         sought = [f" {word}" for word in spelled.split()]
         whole = spelled.replace(" ", "")
         found = [
-            (name != whole, not name.startswith(whole), whole not in name, name, row)
-            for name, starts, everything, row in self._playable
+            (
+                0 if words else cost,
+                name != whole,
+                not name.startswith(whole),
+                whole not in name,
+                name,
+                row,
+            )
+            for name, starts, everything, fits, cost, row in self._playable
+            if fits.issuperset(filters)
             # You can't hear where a name has a space or a hyphen.
-            if all(word in everything for word in sought) or f" {whole}" in starts
+            and (all(word in everything for word in sought) or f" {whole}" in starts)
         ]
         return [row for *_, row in sorted(found, key=lambda each: each[:-1])]
 
-    @cached_property
-    def _playable(self) -> list[tuple[str, str, str, Row]]:
+    def _find_playable(self) -> list[tuple[str, str, str, set[str], float, Row]]:
         """Return each card you can put in a deck or buy in Battlegrounds once.
 
         Each comes with its name run together, its name run together from each
-        word on, and every word it can be found by.
+        word on, every word it can be found by, the filters it fits and its cost.
         """
         # Printings that read the same are one card, from every set they're in.
         printed: dict[str, list[dict[str, Any]]] = {}
@@ -95,7 +116,10 @@ class Cards:
             starts = "".join(f" {''.join(name[n:])}" for n in range(len(name)))
             everything = f" {_spelled(f'{line} {belongs}')}"
             row = Row(line, "\n".join(details))
-            playable.append(("".join(name), starts, everything, row))
+            cost = self.cost(cards[0]["id"])
+            fits = _fits(cards[0], cost)
+            order = inf if cost is None else cost
+            playable.append(("".join(name), starts, everything, fits, order, row))
         return playable
 
     def describe(self, card_id: str, tags: Mapping[int, int]) -> str:
@@ -144,6 +168,8 @@ class Cards:
 
 
 def _is_playable(card: dict[str, Any]) -> bool:
+    if "set" not in card:
+        return False
     if card.get("isBattlegroundsPoolMinion") or card.get("isBattlegroundsPoolSpell"):
         return True
     # A hero without a cost is only a portrait. The Classic format's copies of
@@ -156,13 +182,25 @@ def _is_playable(card: dict[str, Any]) -> bool:
     )
 
 
+def _fits(card: dict[str, Any], cost: int | None) -> set[str]:
+    """Return the filters a card is found under."""
+    if card["set"] == "BATTLEGROUNDS":
+        return set()  # Its class is only for looks, and it costs gold.
+    costs = [] if cost is None else [COSTS[min(cost, len(COSTS) - 1)]]
+    return {*_classes(card), *costs}
+
+
+def _classes(card: dict[str, Any]) -> list[str]:
+    classes = card.get("classes") or [card.get("cardClass", "")]
+    return [CARD_CLASS_NAMES.get(each) or "unknown class" for each in classes]
+
+
 def _belongs(cards: list[dict[str, Any]]) -> str:
     """Say which class, sets and rarity the printings of a card are."""
     if cards[0]["set"] == "BATTLEGROUNDS":
         return "Battlegrounds"  # Its minions have a class, but only for looks.
-    classes = cards[0].get("classes") or [cards[0].get("cardClass", "")]
     parts = [
-        [CARD_CLASS_NAMES.get(each) or "unknown class" for each in classes],
+        _classes(cards[0]),
         [set_name(card["set"]) for card in cards],
         [card.get("rarity", "").capitalize() for card in cards],
     ]
@@ -215,13 +253,23 @@ def _cached(path: Path) -> list[dict[str, Any]]:
     try:
         cards = json.loads(path.read_bytes())
         # Keep whatever is still a card, if the file was ever damaged.
-        return [
-            card
-            for card in cards
-            if isinstance(card, dict) and isinstance(card.get("id"), str)
-        ]
+        return [card for card in cards if _is_card(card)]
     except (FileNotFoundError, TypeError, ValueError):
         return []
+
+
+def _is_card(card: Any) -> bool:
+    """Return whether every fact used here is what it should be."""
+    if not isinstance(card, dict) or "id" not in card:
+        return False
+    lists = [card[fact] for fact in _LISTS & card.keys()]
+    texts = [card[fact] for fact in _TEXTS & card.keys()]
+    numbers = [card[fact] for fact in _NUMBERS & card.keys()]
+    return (
+        all(isinstance(each, list) for each in lists)
+        and all(isinstance(text, str) for text in chain(texts, *lists))
+        and all(isinstance(number, int) and number >= 0 for number in numbers)
+    )
 
 
 def _download(path: Path) -> None:

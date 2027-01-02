@@ -50,6 +50,10 @@ DATA = [
     card(13, "Coin", 0, text="Gain 1 Mana.", classes=["ROGUE", "MAGE", "DRUID"]),
     card(12, "Anti-Décor, E.T.C.", 1),
     card(11, "Dragon", 6, set="BATTLEGROUNDS", isBattlegroundsPoolMinion=True),
+    card(14, "Titan", 10, type="HERO", cardClass="NEUTRAL"),
+    card(15, "Expanse", 100, cardClass="NEUTRAL"),
+    card(16, "Herald", 9, text="Summon a Titan.", cardClass="NEUTRAL"),
+    card(17, "Zilliax", 0, hideCost=True, cardClass="NEUTRAL"),
 ]
 CARDS = Cards(DATA)
 
@@ -155,8 +159,8 @@ def test_a_deck_keeps_its_record_when_edited(tmp_path: Path) -> None:
     ]
 
 
-def found(words: str) -> list[str]:
-    return [row.text.partition(",")[0] for row in CARDS.search(words)]
+def found(words: str, *filters: str) -> list[str]:
+    return [row.text.partition(",")[0] for row in CARDS.search(words, *filters)]
 
 
 def test_search_finds_every_word_and_puts_the_named_card_first() -> None:
@@ -176,6 +180,30 @@ def test_search_finds_every_word_and_puts_the_named_card_first() -> None:
     assert [row.details for row in CARDS.search("battlegrounds")] == [
         "Dragon, 6 gold, spell.\nBattlegrounds."
     ]
+
+
+def test_filters_list_the_cheapest_first_and_leave_battlegrounds_out() -> None:
+    assert found("", "Mage") == [
+        "Coin",
+        "Anti-Décor",
+        "Frostbolt",
+        "Ice Block",
+        "Band Manager",
+        "Fireball",
+        "Archmage",
+    ]
+    assert found("", "Rogue") == found("", "Druid") == ["Coin", "N'Zoth"]
+    assert found("", "Druid", "3 mana") == ["N'Zoth"]
+    assert found("", "10 or more mana") == ["Titan", "Expanse"]
+    # Zilliax costs what its modules do.
+    assert found("", "Neutral") == ["Herald", "Titan", "Expanse", "Zilliax"]
+    assert found("", "0 mana") == ["Coin"]
+
+
+def test_filters_keep_the_order_of_a_search_with_words() -> None:
+    assert found("titan", "Neutral") == ["Titan", "Herald"]
+    assert found("titan", "9 mana") == ["Herald"]
+    assert found("titan", "Mage") == found("!!!", "Mage") == []
 
 
 def test_a_card_found_has_its_text_first_and_the_rest_in_its_details() -> None:
