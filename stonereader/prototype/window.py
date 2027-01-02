@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import wx
 
 from stonereader.prototype.cards import CLASSES, COSTS, Cards
+from stonereader.prototype.decks import DeckPage, kept_page
+from stonereader.prototype.kept import Kept
 from stonereader.prototype.pages import Page, Row, notice
 
 logger = logging.getLogger(__name__)
@@ -22,6 +24,7 @@ logger = logging.getLogger(__name__)
 _user32 = ctypes.WinDLL("user32")
 _TITLE = "StoneReader"
 _MARGIN = 8
+_BUSY = "Another program is using the clipboard. Try again."
 _SW_RESTORE = 9
 
 
@@ -30,6 +33,7 @@ class Library:
     """Everything the main window shows. Games take a while, so they stream."""
 
     decks: list[Page]
+    kept: Kept
     cards: Cards
     games: Iterable[Page]
 
@@ -173,10 +177,32 @@ class _Pages(wx.Panel):
         else:
             self.list.Append(titles)
 
-    def open_selected(self) -> None:
+    @property
+    def selected(self) -> Page | None:
         row = max(0, self.list.GetSelection())  # None yet means the first.
-        if row < len(self._pages):
-            _open(self._pages[row], self._rows_label, self._tabs)
+        return self._pages[row] if row < len(self._pages) else None
+
+    def go_to(self, page: Page) -> None:
+        """Show this tab with one page selected, adding it if it's new."""
+        if page not in self._pages:
+            self.add(page)
+        # First, or the focus would pass through another row on the way.
+        self.list.select(self._pages.index(page))
+        self._tabs.SetSelection(self._tabs.FindPage(self))
+        self.list.SetFocus()
+
+    def remove(self, page: Page) -> None:
+        row = self._pages.index(page)
+        del self._pages[row]
+        self.list.Delete(row)
+        if self._pages:
+            self.list.select(min(row, len(self._pages) - 1))
+        else:
+            self.say("None left")
+
+    def open_selected(self) -> None:
+        if page := self.selected:
+            _open(page, self._rows_label, self._tabs)
 
 
 class _Search(wx.Panel):
@@ -289,6 +315,16 @@ class MainFrame(wx.Frame):
             ("&Refresh\tF5", self.refresh),
             ("E&xit\tAlt+F4", self.Close),
         )
+        menu = _add_menu(
+            self,
+            "&Edit",
+            ("&Copy deck code\tCtrl+C", self._copy_code),
+            ("&Paste deck code\tCtrl+V", self._paste_code),
+            ("&Remove deck\tDel", self._remove_deck),
+        )
+        # These are for the deck you're on. You can paste one from any tab.
+        self._for_a_deck = menu.MenuItems[0], menu.MenuItems[2]
+        self._enable_deck_items()
         self.games.open_button.SetDefault()
         self.games.list.SetFocus()
         self.refresh()
@@ -334,6 +370,53 @@ class MainFrame(wx.Frame):
         tab = self._tabs.GetPage(event.GetSelection())
         opens = tab.open_button if isinstance(tab, _Pages) else None
         self.SetDefaultItem(opens)  # pyright: ignore[reportArgumentType]
+        self._enable_deck_items()
+
+    def _enable_deck_items(self) -> None:
+        for item in self._for_a_deck:
+            item.Enable(self._tabs.GetCurrentPage() is self.decks)
+
+    def _copy_code(self) -> None:
+        page = self.decks.selected
+        if not isinstance(page, DeckPage):
+            _say("Choose a deck to copy its code.")
+        # Hearthstone names the deck it makes from this.
+        elif not _copy(f"### {page.deck.name}\n{page.deck.code}"):
+            _say(_BUSY)
+
+    def _paste_code(self) -> None:
+        if self.library is None or self.decks.is_waiting:
+            _say("Your decks are still loading.")
+            return
+        text = _copied()
+        if text is None:
+            _say(_BUSY)
+            return
+        try:
+            deck = self.library.kept.add(text)
+        except Exception as exc:
+            logger.exception("could not keep a deck")
+            _say(f"StoneReader could not keep this deck: {exc}")
+            return
+        if deck is None:
+            _say("There's no deck code on the clipboard.")
+        else:
+            self.decks.go_to(kept_page(deck, self.library.cards))
+
+    def _remove_deck(self) -> None:
+        page = self.decks.selected
+        if self.library is None or not isinstance(page, DeckPage):
+            _say("Choose a deck to remove.")
+        elif not page.is_kept:
+            _say("This deck is in Hearthstone, so you can only delete it there.")
+        elif _asks(f"Remove {page.deck.name}? StoneReader has no other copy."):
+            try:
+                self.library.kept.remove(page.deck)
+            except Exception as exc:
+                logger.exception("could not remove a deck")
+                _say(f"StoneReader could not remove this deck: {exc}")
+            else:
+                self.decks.remove(page)
 
     def _work(self, loading: int) -> None:
         # Loading saves games too, which two loads mustn't do at once.
@@ -413,7 +496,38 @@ def _open(page: Page, label: str, tabs: wx.Notebook) -> None:
 def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
     if not _go_to(_user32.FindWindowW(None, _TITLE)):
-        wx.MessageBox("StoneReader is already open.", _TITLE)
+        _say("StoneReader is already open.")
+
+
+def _say(text: str) -> None:
+    wx.MessageBox(text, _TITLE)
+
+
+def _asks(question: str) -> bool:
+    """Ask before something that can't be undone, so Enter alone means no."""
+    return wx.MessageBox(question, _TITLE, wx.YES_NO | wx.NO_DEFAULT) == wx.YES
+
+
+def _copy(text: str) -> bool:
+    """Put a text on the clipboard, unless another program is using it."""
+    _quiet = wx.LogNull()  # wx would show an error of its own.
+    wx.TheClipboard.Open()
+    try:
+        return wx.TheClipboard.SetData(wx.TextDataObject(text))
+    finally:
+        wx.TheClipboard.Flush()  # So it outlives StoneReader.
+        wx.TheClipboard.Close()
+
+
+def _copied() -> str | None:
+    """Return the text on the clipboard, or None if another program is using it."""
+    _quiet = wx.LogNull()
+    text = wx.TextDataObject()
+    wx.TheClipboard.Open()
+    is_read = wx.TheClipboard.GetData(text)
+    wx.TheClipboard.Close()
+    has_text = wx.TheClipboard.IsSupported(wx.DataFormat(wx.DF_UNICODETEXT))
+    return None if has_text and not is_read else text.GetText()
 
 
 def _go_to(window: int) -> bool:
@@ -425,7 +539,7 @@ def _go_to(window: int) -> bool:
 
 def _add_menu(
     frame: wx.Frame, title: str, *items: tuple[str, Callable[[], object]]
-) -> None:
+) -> wx.Menu:
     menu = wx.Menu()
     for label, action in items:
         item = menu.Append(wx.ID_ANY, label)
@@ -433,3 +547,4 @@ def _add_menu(
     if frame.GetMenuBar() is None:
         frame.SetMenuBar(wx.MenuBar())
     frame.GetMenuBar().Append(menu, title)
+    return menu

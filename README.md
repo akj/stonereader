@@ -34,6 +34,11 @@ uv run python -m stonereader.prototype
   your record against each class, after its cards. The first row is all your decks
   together, including any you've deleted. Ranked and Casual games count, once
   StoneReader has saved them.
+- Control+C copies the code of the deck you're on, to paste into Hearthstone or
+  send to someone. Control+V keeps the deck whose code you copied, with or without
+  the text Hearthstone puts around it. Kept decks come last in the list, and
+  Delete removes one. The Edit menu has all three. Decks you saved in the old
+  StoneReader are kept too.
 - While you're in Hearthstone, Control+Shift+L tells you the cards left in your
   deck. Control+Shift+P opens a list of the cards your opponent holds: how long
   they've had each one, which card created it, and its name if you've seen it.
