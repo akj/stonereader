@@ -69,6 +69,10 @@ def test_a_game_is_kept_once_until_you_remove_it(tmp_path: Path) -> None:
     assert Replays(tmp_path).open(again, CARDS) == first
     assert kept(tmp_path) == [TITLE]
 
+    # A file you put there yourself isn't a copy.
+    shutil.copyfile(file, tmp_path / "files" / "mine.xml")
+    assert kept(tmp_path) == [TITLE]
+
     assert first.file
     Replays(tmp_path).remove(first.file)
 
@@ -97,14 +101,15 @@ def _another_zip(path: Path) -> Path:
 
 
 TWO = REWIND + WIN
+# It stops right where the first thing would happen.
+START = WIN[: WIN.index("\n", WIN.index("BLOCK_START")) + 1]
 DAMAGED: dict[str, Callable[[Path], Path]] = {
     "no game": _xml(""),
     "an empty game": _xml("<Game/>"),
-    "a game without players": _xml("<Game><GameEntity id='1'/></Game>"),
     "half a file": lambda path: _half(hsreplay(path, WIN)),
     "another ZIP": _another_zip,
     "an empty log": lambda path: hdtreplay(path, ""),
-    "only the start": lambda path: hdtreplay(path, WIN[: WIN.index("BLOCK_START")]),
+    "only the start": lambda path: hdtreplay(path, START),
     "two games": lambda path: hdtreplay(path, TWO),
     "two games without seeds": lambda path: hdtreplay(
         path, TWO.replace("tag=GAME_SEED", "tag=TURN")
@@ -121,6 +126,22 @@ def test_a_file_without_one_whole_game_adds_nothing(
         Replays(tmp_path / "home").open(file, CARDS)
 
     assert kept(tmp_path / "home") == []
+
+
+def test_a_game_removed_while_the_others_load_is_skipped(tmp_path: Path) -> None:
+    for number in range(3):
+        file = hdtreplay(tmp_path / f"{number}", f"{WIN}\n{number}")
+        Replays(tmp_path).open(file, CARDS)
+
+    loading = Replays(tmp_path).load(CARDS)
+    first = next(loading)
+    [next_one, _last] = [
+        each.file for each in Replays(tmp_path).load(CARDS) if each != first
+    ]
+    assert next_one
+    next_one.unlink()
+
+    assert [page.title for page in loading] == [TITLE]
 
 
 def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) -> None:

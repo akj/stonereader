@@ -11,6 +11,7 @@ import logging
 import threading
 from bisect import bisect
 from collections.abc import Callable, Iterable
+from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime
 from math import inf
@@ -79,18 +80,31 @@ class _List(wx.ListBox):
     def _on_focus(self, event: wx.FocusEvent) -> None:
         if self.GetSelection() == wx.NOT_FOUND and self.GetCount():
             self.select(0)
+        self._catch_up()
         event.Skip()
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         self.Freeze()
-        # When a row is put in above yours, Windows moves the selection along with
-        # it, but not the place an arrow key counts from.
-        row = self.GetSelection()
-        counts_from = _user32.SendMessageW(self.GetHandle(), _LB_GETCARETINDEX, 0, 0)
-        if row not in (wx.NOT_FOUND, counts_from):
-            self.SetSelection(row)
+        # Control by itself silences the screen reader, so it can't have a say.
+        if event.GetKeyCode() not in (wx.WXK_CONTROL, wx.WXK_SHIFT, wx.WXK_ALT):
+            self._catch_up()
         wx.CallAfter(self._thaw)
         event.Skip()
+
+    def _catch_up(self) -> None:
+        """Have Windows count from the selected row, and say that one has the focus.
+
+        When a row is put in above yours, Windows moves the selection along, but
+        still counts from where it was. Doing this right then would read your row
+        out again for each game that loads.
+        """
+        row = self.GetSelection()
+        handle = wintypes.HWND(self.GetHandle())
+        if row not in (
+            wx.NOT_FOUND,
+            _user32.SendMessageW(handle, _LB_GETCARETINDEX, 0, 0),
+        ):
+            self.SetSelection(row)
 
     def _thaw(self) -> None:
         if self:

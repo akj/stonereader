@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import time
 import zipfile
@@ -21,12 +22,11 @@ from threading import Lock
 from xml.etree import ElementTree
 
 from hearthstone.enums import GameTag
-from hslog.packets import Block
 from hsreplay.document import HSReplayDocument
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.files import old_app
-from stonereader.prototype.games import GamePage, read_game
+from stonereader.prototype.games import NO_PLAYS, GamePage, read_game
 from stonereader.prototype.logs import GameLog, lone_game
 from stonereader.prototype.pages import notice
 
@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = ("*.hsreplay", "*.xml", "*.hdtreplay")
 _LOG = "output_log.txt"
+_COPY = re.compile(r"[0-9a-f]{32}")
 
 
 class Replays:
@@ -48,6 +49,8 @@ class Replays:
         for path in self._kept():
             try:
                 yield _page(path, cards)
+            except FileNotFoundError:  # You've removed it since.
+                continue
             except Exception as exc:
                 logger.exception("could not read %s", path)
                 text = f"StoneReader could not read this file: {exc!r}"
@@ -58,16 +61,16 @@ class Replays:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
         self._kept()  # The old app's come first, or they never would.
         copy = self._folder / _name(path)
-        if copy.exists():
-            return _page(copy, cards)
+        is_kept = copy.exists()
         try:
-            page = _page(path, cards)
+            page = _page(copy if is_kept else path, cards)
         except OSError:
             raise
         except Exception as exc:
             logger.warning("could not open %s: %r", path, exc)
             raise ValueError("no game StoneReader can read") from exc
-        _copy(path, copy)
+        if not is_kept:
+            _copy(path, copy)
         return replace(page, file=copy)
 
     def remove(self, file: Path) -> None:
@@ -78,7 +81,8 @@ class Replays:
         with self._lock:
             if not self._folder.exists():
                 self._bring_over()
-        return [each for each in self._folder.iterdir() if each.suffix != ".partial"]
+        # A file someone else put there isn't a copy, which Remove deletes.
+        return [each for each in self._folder.iterdir() if _COPY.fullmatch(each.name)]
 
     def _bring_over(self) -> None:
         """Copy the games the old app saved, once. Then you can remove them too."""
@@ -115,14 +119,14 @@ def _written(path: Path) -> datetime:
 
 def _page(path: Path, cards: Cards) -> GamePage:
     log = _read_log(path) if zipfile.is_zipfile(path) else _read_xml(path)
-    # A file that's cut short can still start like a game.
-    if not any(isinstance(each, Block) for tree in log.trees for each in tree.packets):
-        raise ValueError("nothing happens in this game")
     # A reconnect makes it two, but still the same game.
     seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
     page = read_game(log, cards)
+    # A file that's cut short can still start like a game.
+    if page.rows[0].text == NO_PLAYS:
+        raise ValueError(NO_PLAYS)
     return replace(page, title=f"From a file, {page.title}", file=path)
 
 

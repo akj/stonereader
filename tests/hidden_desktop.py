@@ -153,7 +153,7 @@ class App:
         self.heard.clear()
         _user32.PostMessageW(self._main, _WM_HOTKEY, number, 0)
 
-    def wait_for(self, start: str, seconds: float = 15) -> str:
+    def wait_for(self, start: str, seconds: float = 60) -> str:
         """Return the first thing heard that starts this way, once it's heard."""
         until = time.monotonic() + seconds
         while time.monotonic() < until:

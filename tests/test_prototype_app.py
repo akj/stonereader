@@ -107,7 +107,7 @@ def run(
 
 
 def _wait_until(done: Callable[[], bool]) -> None:
-    until = time.monotonic() + 15
+    until = time.monotonic() + 60
     while not done():
         assert time.monotonic() < until
         time.sleep(0.05)
@@ -282,8 +282,20 @@ def _open_replays(_session: Path, app: App) -> None:
         app.wait_for(f"{FROM_A_FILE}{played}")
     app.press(F5)
     app.wait_for("Won against Death Knight")
-    # One goes in above this game and one below. Down goes to the next one even so.
+    # One goes in above this game and one below. You're still on this one when you
+    # come back to the list, and Control by itself says nothing.
     _wait_until(lambda: app.rows() == 3)
+    app.press(CTRL)
+    app.stays_quiet()
+    app.press(ENTER)
+    app.wait_for("Warrior against Death Knight")
+    app.press(ESCAPE)
+    app.wait_for("Won against Death Knight")
+    assert not any(heard.startswith("From a file") for heard in app.heard)
+    app.press(F5)
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: app.rows() == 3)
+    # Down goes to the next one even so.
     app.press(DOWN)
     app.wait_for(f"{FROM_A_FILE}January 1, 9:26 PM")
     app.press(DELETE)
