@@ -253,7 +253,7 @@ def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
         decks = [each.deck for each in queued if previous <= each.at <= at]
         seed = _seed(log, start, end) or f"{session.name} {number}".encode()
         watched = next((on for mark, on in reversed(marks) if mark < start), False)
-        deck = decks[-1] if decks and not watched else None
+        deck = decks[-1] if decks else None
         yield _Stretch(at, seed, deck, log[start:end], watched)
         end = start
 
@@ -301,10 +301,13 @@ def _read(stretches: list[_Stretch]) -> GameLog:
         parser.flush()
     except Exception as exc:  # The game broke off in a line hslog waits to finish.
         logger.debug("skipped the end of a log: %s", exc)
+    # A copy may say so after a reconnect, but not at the start.
+    watched = any(stretch.watched for stretch in stretches)
     return GameLog(
         started=stretches[0].at,
-        deck=stretches[0].deck,
-        watched=stretches[0].watched,
+        # Whatever you queued with before isn't what you watched.
+        deck=None if watched else stretches[0].deck,
+        watched=watched,
         trees=tuple(parser.games),
         game_type=int(parser.game_meta.get("GameType", 0)),
         format_type=int(parser.game_meta.get("FormatType", 0)),

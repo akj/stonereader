@@ -261,6 +261,19 @@ def test_a_watched_game_is_marked_even_if_it_was_saved_without_that(
     assert now.rows == before.rows
 
 
+def test_a_game_known_to_be_watched_only_after_a_restart_is_marked(
+    tmp_path: Path,
+) -> None:
+    opening = WIN[: WIN.index("BLOCK_START BlockType=PLAY")].rpartition("\n")[0]
+
+    play(tmp_path, opening)
+    later = WATCHING + WIN.replace("D 02:", "D 03:")
+    [game] = play(tmp_path, later, decks="", session="2026_01_03_03_27_30")
+
+    assert game.title.startswith("Watched, Won against Death Knight, Warrior, ")
+    assert load_results(tmp_path / "saved", CARDS) == []
+
+
 def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:
     games = play(tmp_path, REWIND + WIN)
     shutil.rmtree(tmp_path / "Hearthstone_2026_01_02_21_00_00")
