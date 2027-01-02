@@ -80,7 +80,7 @@ class Replays:
                 logger.exception("could not read %s", path)
                 text = f"StoneReader could not read this file: {exc!r}"
                 page = GamePage("Unreadable game", notice(text).rows, _written(path))
-            yield self._from_file(page, path)
+            yield self.marked(page, path)
 
     def open(self, path: Path, cards: Cards) -> GamePage:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
@@ -92,7 +92,7 @@ class Replays:
                 logger.warning("could not read a game in %s: %r", path, exc)
                 raise ValueError("no game StoneReader can read") from exc
             _keep(snapshot, copy)
-        return self._from_file(page, copy)
+        return self.marked(page, copy)
 
     def remove(self, file: Path) -> None:
         """Delete a copy. The file it came from isn't touched."""
@@ -132,13 +132,16 @@ class Replays:
             logger.exception("could not tell what %s counts as", file)
             return None
 
-    def _from_file(self, page: GamePage, file: Path) -> GamePage:
-        """Say that a game is from a file, and whether you counted it."""
+    def marked(self, page: GamePage, file: Path) -> GamePage:
+        """Say in a game's title that it's from a file, and whether you counted it."""
         counted = self._result(file)
         if counted and page.result and counted != replace(page.result, file=file):
             # StoneReader reads it better now, or knows a card it didn't.
             self.count(file, page.result)
-        return marked(replace(page, file=file), counted is not None)
+        title = _FROM[counted is not None] + page.title.removeprefix(
+            _FROM[page.is_counted]
+        )
+        return replace(page, title=title, file=file, is_counted=counted is not None)
 
     def _bring_over(self) -> None:
         """Copy each game the old app saved, once. Then you can remove them too."""
@@ -173,12 +176,6 @@ class Replays:
             yield snapshot, self._folder / _name(snapshot)
         finally:
             snapshot.unlink(missing_ok=True)
-
-
-def marked(page: GamePage, is_counted: bool) -> GamePage:
-    """Say in a game's title that it's from a file, and whether it's counted."""
-    title = page.title.removeprefix(_FROM[page.is_counted])
-    return replace(page, title=_FROM[is_counted] + title, is_counted=is_counted)
 
 
 def _name(path: Path) -> str:

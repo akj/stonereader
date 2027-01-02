@@ -17,6 +17,7 @@ from pathlib import Path
 from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
+from stonereader.prototype.replays import Replays
 from stonereader.prototype.settings import Settings
 from tests.fake_sounds import write_hearthstone
 from tests.hidden_desktop import (
@@ -33,6 +34,7 @@ from tests.hidden_desktop import (
     UP,
     drive,
 )
+from tests.test_prototype import CARDS
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 SOUNDS, YOURS = ord("L"), ord("Y")
@@ -467,10 +469,7 @@ def _count_a_replay(_session: Path, app: App) -> None:
     app.wait_for("From a file, counted, Won against Rogue")
     app.press(TAB, CTRL)
     app.wait_for("All decks, 2 wins, 0 losses")
-    app.press(TAB, CTRL)
-    app.wait_for("")
-    app.press(TAB, CTRL)
-    app.wait_for("From a file, counted, Won against Rogue")
+    _back_to_games(app, "From a file, counted, Won against Rogue")
     app.press(YOURS, CTRL)
     app.wait_for("From a file, Won against Rogue")
     app.press(YOURS, CTRL)
@@ -505,6 +504,124 @@ def test_a_replay_counts_as_yours_until_you_take_it_back_or_remove_it(
     for folder in ("files", "counted"):
         kept = (tmp_path / "home" / ".stonereader" / folder).iterdir()
         assert [each.name for each in kept if len(each.name) == 32] == []
+
+
+def _keep(tmp_path: Path, file: Path, is_counted: bool) -> Path:
+    """Open a game before the app does, and return StoneReader's copy of it."""
+    replays = Replays(tmp_path / "home" / ".stonereader")
+    page = replays.open(file, CARDS)
+    assert page.file
+    if is_counted:
+        replays.count(page.file, page.result)
+    return page.file
+
+
+def _back_to_games(app: App, row: str) -> None:
+    """Go from the Decks tab past the Cards tab."""
+    app.press(TAB, CTRL)
+    app.wait_for("")
+    app.press(TAB, CTRL)
+    app.wait_for(row)
+
+
+def _lose_a_copy(copy: Path, _session: Path, app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    # Someone deleted it, but you never took back that it's yours.
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    app.press(ESCAPE)
+    app.wait_for("From a file, counted, Won against Rogue")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 2 wins, 0 losses")
+    _back_to_games(app, "From a file, counted, Won against Rogue")
+    # Damaged, it still counts, and you can still take it back.
+    copy.write_bytes(b"damaged")
+    app.press(F5)
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: app.rows() == 2)
+    app.press(UP)
+    app.wait_for("From a file, counted, Unreadable game")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 2 wins, 0 losses")
+    _back_to_games(app, "From a file, counted, Unreadable game")
+    app.press(YOURS, CTRL)
+    app.wait_for("From a file, Unreadable game")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+
+
+def test_a_counted_game_adds_up_after_its_copy_is_lost_or_damaged(
+    tmp_path: Path,
+) -> None:
+    file = tmp_path / "friend.hdtreplay"
+    _pack(file, day=3)
+    copy = _keep(tmp_path, file, is_counted=True)
+    copy.unlink()
+
+    script = partial(_lose_a_copy, copy)
+    run(tmp_path, script, ("-c", _WITH_FILES, str(file)))
+
+
+# The app, where you pick every file at once. It has read the last one, but that isn't
+# over until the file "go" is there. Then "shown" is, once they're all in the list.
+_WITH_A_SLOW_FILE = """
+import sys
+import time
+from pathlib import Path
+from stonereader.prototype import __main__, window
+from stonereader.prototype.replays import Replays
+
+folder, *files = map(Path, sys.argv[1:])
+window._choose_files = lambda _parent: files
+read, show = Replays.open, window.MainFrame._show_opened
+
+def slowly(self, path, cards):
+    page = read(self, path, cards)
+    if path == files[-1]:
+        (folder / "read").touch()
+        while not (folder / "go").exists():
+            time.sleep(0.05)
+    return page
+
+def tell(self, *opened):
+    show(self, *opened)
+    (folder / "shown").touch()
+
+Replays.open = slowly
+window.MainFrame._show_opened = tell
+__main__.main()
+"""
+
+
+def _count_while_others_open(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    app.wait_for("")
+    _wait_until(lambda: app.rows() == 2)
+    # Both may have come before the focus did. Now your own comes first for sure.
+    app.press(F5)
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: app.rows() == 2)
+    app.press(UP)
+    app.wait_for("From a file, Won against Rogue")
+    app.press(ord("O"), CTRL)
+    _wait_until((folder / "read").exists)
+    app.press(YOURS, CTRL)
+    app.wait_for("From a file, counted, Won against Rogue")
+    (folder / "go").touch()
+    _wait_until((folder / "shown").exists)
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 2 wins, 0 losses")
+    _back_to_games(app, "From a file, counted, Won against Rogue")
+
+
+def test_a_game_you_count_while_others_open_stays_counted(tmp_path: Path) -> None:
+    files = [tmp_path / "newer.hdtreplay", tmp_path / "older.hdtreplay"]
+    for file, day in zip(files, (3, 1), strict=True):
+        _pack(file, day)
+    _keep(tmp_path, files[0], is_counted=False)
+
+    args = tuple(map(str, [tmp_path, *files]))
+    run(tmp_path, _count_while_others_open, ("-c", _WITH_A_SLOW_FILE, *args))
 
 
 def _heard(folder: Path) -> str:

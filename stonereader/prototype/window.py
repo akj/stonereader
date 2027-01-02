@@ -29,7 +29,7 @@ from stonereader.prototype.games import GamePage, Result
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.pages import Card, Page, Row, notice
 from stonereader.prototype.records import Records
-from stonereader.prototype.replays import KINDS, Replays, marked
+from stonereader.prototype.replays import KINDS, Replays
 
 logger = logging.getLogger(__name__)
 
@@ -578,6 +578,8 @@ class MainFrame(wx.Frame):
     def _count(self) -> None:
         """Count a game from a file as yours, or stop counting it."""
         match self.games.selected:
+            case GamePage(file=Path() as file, is_counted=True) as page:
+                result = None  # Even if it was damaged since.
             case GamePage(file=Path() as file, result=Result() as result) as page:
                 pass
             case _:
@@ -589,14 +591,14 @@ class MainFrame(wx.Frame):
         if self.library is None:
             return
         try:
-            self.library.replays.count(file, None if page.is_counted else result)
+            self.library.replays.count(file, result)
         except Exception as exc:
             logger.exception("could not count %s", page.title)
             _say(f"StoneReader could not save this: {exc}")
         else:
             # So you hear what it says now, even from the button.
             self.games.list.SetFocus()
-            self.games.replace(page, marked(page, not page.is_counted))
+            self.games.replace(page, self.library.replays.marked(page, file))
             self._update_record()
 
     def _update_record(self) -> None:
@@ -628,10 +630,14 @@ class MainFrame(wx.Frame):
         wx.CallAfter(self._show_opened, opened, problems)
 
     def _show_opened(self, opened: list[GamePage], problems: list[str]) -> None:
-        if not self:
+        if not self or self.library is None:
             return
-        # You may have removed one while the rest were being read.
-        opened = [page for page in opened if not _is_removed(page)]
+        # You may have removed or counted one while the rest were being read.
+        opened = [
+            self.library.replays.marked(page, page.file)
+            for page in opened
+            if page.file and not _is_removed(page)
+        ]
         for page in opened:
             # It may have a row already, or one that says it couldn't be read.
             rows = self.games.of_same_file(page)
@@ -641,6 +647,7 @@ class MainFrame(wx.Frame):
                 self.games.add(page)
         if opened:
             self.games.go_to(opened[0])
+            self._update_record()  # One you counted may have been gone.
         if problems:
             _say("\n".join(problems))
         elif len(opened) == 1:
