@@ -482,15 +482,13 @@ def _count_a_replay(_session: Path, app: App) -> None:
     app.wait_for("From a file, Won against Rogue")
     app.press(YOURS, CTRL)
     app.wait_for("From a file, counted, Won against Rogue")
-    app.press(F5)
-    app.wait_for("Won against Death Knight")
+    # The other was played later, so it goes in above your own, which came first.
+    _refresh(app, rows=2)
     # Your own can't be taken back. The message has one button.
     app.press(YOURS, CTRL)
     app.wait_for("OK")
     app.press(ENTER)
     app.wait_for("Won against Death Knight")
-    # The other was played later, so it goes in above.
-    _wait_until(lambda: app.rows() == 2)
     app.press(UP)
     app.wait_for("From a file, counted, Won against Rogue")
     app.press(DELETE)
@@ -592,9 +590,7 @@ def _lose_a_copy(copy: Path, _session: Path, app: App) -> None:
     _back_to_games(app, "From a file, counted, Won against Rogue")
     # Damaged, it still counts, and you can still take it back.
     copy.write_bytes(b"damaged")
-    app.press(F5)
-    app.wait_for("Won against Death Knight")
-    _wait_until(lambda: app.rows() == 2)
+    _refresh(app, rows=2)
     app.press(UP)
     app.wait_for("From a file, counted, Unreadable game")
     app.press(TAB, CTRL)
@@ -654,9 +650,7 @@ def _count_while_others_open(session: Path, app: App) -> None:
     app.wait_for("")
     _wait_until(lambda: app.rows() == 2)
     # Both may have come before the focus did. Now your own comes first for sure.
-    app.press(F5)
-    app.wait_for("Won against Death Knight")
-    _wait_until(lambda: app.rows() == 2)
+    _refresh(app, rows=2)
     app.press(UP)
     app.wait_for("From a file, Won against Rogue")
     app.press(ord("O"), CTRL)
