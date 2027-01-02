@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import struct
+import wave
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -13,8 +15,9 @@ from typing import Any
 import pytest
 import wx
 
-from stonereader.prototype import sounds, window
+from stonereader.prototype import settings, sounds, window
 from stonereader.prototype.cards import Cards
+from stonereader.prototype.settings import Settings
 from stonereader.services._hs_install import detect_install
 from tests.fake_sounds import Clip, read_bundles, write_hearthstone
 
@@ -71,6 +74,7 @@ CARDS = Cards(
 def program_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("ProgramFiles", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setattr(settings, "PATH", tmp_path / "preferences.json")
     monkeypatch.setattr(sounds, "INDEX_DIR", tmp_path / "index")
     monkeypatch.setattr(sounds, "_unity", read_bundles)
     return tmp_path
@@ -213,6 +217,43 @@ def test_a_row_without_a_card_and_a_computer_without_hearthstone_say_so(
     assert find("AT_041") == missing
 
 
+def test_sounds_come_from_the_folder_you_chose_and_no_other(
+    program_files: Path,
+) -> None:
+    write_hearthstone(program_files, "AT_041_Play")
+    install = write_hearthstone(program_files / "Games", "AT_041_Death")
+    (install / "Hearthstone_Data" / "globalgamemanagers").write_text("version 2")
+    settings.save(Settings(folder=str(install)))
+    found = sounds.find(CARDS.about("AT_041"), Event())
+    assert [sound.text for sound in found] == ["Death"]
+
+    (install / "Hearthstone_Data" / "globalgamemanagers").unlink()
+
+    gone = f"Sounds come from Hearthstone, which isn't in {install}"
+    assert find("AT_041") == [gone]
+    with pytest.raises(FileNotFoundError, match="^Sounds come from Hearthstone, "):
+        sounds.decode(found[0])
+
+
+def test_the_volume_makes_every_sample_quieter(
+    program_files: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_hearthstone(program_files, "AT_041_Play")
+    recorded = BytesIO()
+    with wave.open(recorded, "wb") as sound:
+        sound.setparams((2, 2, 44_100, 0, "NONE", ""))
+        sound.writeframes(struct.pack("<4h", 32_767, -32_768, 400, -3))
+    monkeypatch.setattr(sounds, "_wav", lambda _clip: recorded.getvalue())
+    [play] = sounds.find(CARDS.about("AT_041"), Event())
+    assert sounds.decode(play) == recorded.getvalue()
+
+    settings.save(Settings(volume=25))
+
+    with wave.open(BytesIO(sounds.decode(play))) as sound:
+        assert sound.getparams()[:4] == (2, 2, 44_100, 2)
+        assert struct.unpack("<4h", sound.readframes(2)) == (8191, -8192, 100, 0)
+
+
 def test_bundles_are_read_once_for_each_version_of_hearthstone(
     program_files: Path,
 ) -> None:
@@ -334,6 +375,7 @@ def test_the_real_hearthstone_has_sounds_to_decode(
 ) -> None:
     if detect_install() is None:
         pytest.skip("Hearthstone isn't installed here")
+    monkeypatch.setattr(settings, "PATH", tmp_path / "preferences.json")
     monkeypatch.setattr(sounds, "INDEX_DIR", tmp_path)
     leeroy = {"id": "EX1_116", "name": "Leeroy Jenkins", "type": "MINION"}
 

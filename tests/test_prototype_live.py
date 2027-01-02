@@ -20,6 +20,7 @@ from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.logs import Deck
 from stonereader.prototype.pages import Card, Page, notice
 from stonereader.prototype.table import Table
+from tests.fake_hotkeys import Windows
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 WIN, REWIND, BATTLEGROUNDS = (
@@ -289,30 +290,12 @@ def test_the_deck_is_known_after_hearthstone_was_open_for_a_day(tmp_path: Path) 
     assert " cards left: " in answer
 
 
-class _Windows:
-    """Windows' hotkeys, so that the test never takes any of yours."""
-
-    def __init__(self, taken: str = "") -> None:
-        self.taken = taken
-        self.held: dict[int, str] = {}
-
-    def RegisterHotKey(self, window: int, number: int, how: int, key: int) -> bool:
-        # Held down, a key without 0x4000 answers again and again.
-        assert how == 0x4006
-        if chr(key) in self.taken:
-            return False
-        self.held[number] = chr(key)
-        return True
-
-    def UnregisterHotKey(self, window: int, number: int) -> bool:
-        return self.held.pop(number, None) is not None
-
-    def press(self, frame: wx.Frame, letter: str) -> None:
-        for number, held in self.held.items():
-            if held == letter:
-                event = wx.KeyEvent(wx.wxEVT_HOTKEY)
-                event.SetId(number)
-                frame.ProcessEvent(event)
+def press(windows: Windows, frame: wx.Frame, hotkey: str) -> None:
+    for number, held in windows.held.items():
+        if held == hotkey:
+            event = wx.KeyEvent(wx.wxEVT_HOTKEY)
+            event.SetId(number)
+            frame.ProcessEvent(event)
 
 
 @pytest.fixture
@@ -329,29 +312,30 @@ def _broken() -> str:
 def test_keys_are_held_only_in_hearthstone(
     app: wx.App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    windows, frame, said, where = _Windows(), wx.Frame(None), [], ["Hearthstone"]
+    windows, frame, said, where = Windows(), wx.Frame(None), [], ["Hearthstone"]
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
     keys = [
-        Key("L", "deck", lambda: "3 cards left"),
-        Key("P", "hand", lambda: notice("2 cards in hand")),
-        Key("X", "broken", _broken),
+        Key("deck", "deck", lambda: "3 cards left"),
+        Key("hand", "hand", lambda: notice("2 cards in hand")),
+        Key("broken", "broken", _broken),
     ]
     held = GameKeys(
         frame,
         keys,
+        {"deck": "Control+Shift+L", "hand": "Control+Alt+F11", "broken": "Alt+Shift+7"},
         said.append,
         lambda _page: False,  # As if Windows refused.
         lambda: where[0] == "Hearthstone",
     )
 
     held.check()
-    windows.press(frame, "L")
-    windows.press(frame, "P")
-    windows.press(frame, "X")
+    press(windows, frame, "Control+Shift+L")
+    press(windows, frame, "Control+Alt+F11")
+    press(windows, frame, "Alt+Shift+7")
     where[0] = "Notepad"
-    windows.press(frame, "L")
+    press(windows, frame, "Control+Shift+L")
     held.check()
-    windows.press(frame, "L")
+    press(windows, frame, "Control+Shift+L")
 
     assert said == [
         "3 cards left",
@@ -365,18 +349,51 @@ def test_keys_are_held_only_in_hearthstone(
 def test_a_key_another_program_has_is_told_once_and_listed(
     app: wx.App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    windows = Windows("Control+Shift+L", "Control+Alt+F5")
     frame, said, in_game = wx.Frame(None), [], [True]
-    monkeypatch.setattr("stonereader.prototype.keys._user32", _Windows(taken="L"))
-    keys = [Key("L", "the deck", str), Key("P", "their hand", str)]
-    held = GameKeys(frame, keys, said.append, lambda _page: True, lambda: in_game[0])
+    monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
+    keys = [Key(name, name, str) for name in ("deck", "hand", "turn")]
+    chosen = {"deck": "Control+Shift+L", "hand": "Control+Shift+P"}
+    chosen["turn"] = "Control+Alt+F5"
+    show, is_in_game = lambda _page: True, lambda: in_game[0]
+    held = GameKeys(frame, keys, chosen, said.append, show, is_in_game)
 
     for now in (True, False, True):
         in_game[0] = now
         held.check()
+    held.use(chosen | {"hand": "Control+Shift+H"})
+    held.check()
 
-    assert said == ["Another program has Control Shift L"]
+    assert said == ["Another program has Control Shift L and Control Alt F5"]
     assert [row.text for row in held.page().rows] == [
-        "Control+Shift+L: the deck. Another program has this key",
-        "Control+Shift+P: their hand",
+        "Control+Shift+L: deck. Another program has this key",
+        "Control+Shift+H: hand",
+        "Control+Alt+F5: turn. Another program has this key",
     ]
+    assert windows.held == {2: "Control+Shift+H"}
+    # It was free again when you went back to it.
+    held.use(chosen | {"deck": "Control+Alt+L"})
+    held.use(chosen)
+    assert held.page().rows[0].text == "Control+Shift+L: deck"
+    frame.Destroy()
+
+
+def test_a_hotkey_is_tried_without_keeping_it_from_anyone(
+    app: wx.App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows, frame = Windows("Control+Alt+D"), wx.Frame(None)
+    monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
+    keys = [Key("deck", "deck", str)]
+    chosen = {"deck": "Control+Shift+L"}
+    held = GameKeys(frame, keys, chosen, print, lambda _page: True, lambda: True)
+    # You left Hearthstone just now, so its keys are still held.
+    held.check()
+
+    hotkeys = ("Control+Alt+D", "Control+Alt+E", "Control+Shift+L")
+    assert [held.is_free(hotkey) for hotkey in hotkeys] == [False, True, True]
+
+    assert windows.held == {}
+    held.use({"deck": "Control+Alt+E"})
+    held.check()
+    assert windows.held == {1: "Control+Alt+E"}
     frame.Destroy()

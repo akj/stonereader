@@ -363,7 +363,9 @@ class _Search(wx.Panel):
 class MainFrame(wx.Frame):
     """Your games, your decks and every card, a tab each."""
 
-    def __init__(self, load: Callable[[], Library]) -> None:
+    def __init__(
+        self, load: Callable[[], Library], settings: Callable[[], None]
+    ) -> None:
         super().__init__(None, title=_TITLE, size=wx.Size(900, 600))
         # What the last load found, for the keys that work during a game.
         self.library: Library | None = None
@@ -385,6 +387,7 @@ class MainFrame(wx.Frame):
             ("&Open replay files...\tCtrl+O", self._open_files),
             ("&Refresh\tF5", self.refresh),
             (_SOUNDS, self._open_sounds),
+            ("Se&ttings...", settings),
             ("E&xit\tAlt+F4", self.Close),
         )
         menu = _add_menu(
@@ -429,9 +432,12 @@ class MainFrame(wx.Frame):
         return _go_to(frame.GetHandle())
 
     def refresh(self) -> None:
+        """Load again, unless the first game isn't here yet. Then nothing is old."""
+        if not self.games.is_waiting:
+            self.reload()
+
+    def reload(self) -> None:
         """Read everything again in the background, listing games as they come."""
-        if self.games.is_waiting:
-            return  # The first game isn't here yet, so nothing is out of date.
         self._loading += 1
         self.games.wait("Loading games")
         self.decks.wait("Loading decks")

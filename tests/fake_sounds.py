@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import threading
 import time
+import wave
+from array import array
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 
 from stonereader.prototype import sounds
@@ -56,14 +59,28 @@ class Speakers:
         self._heard = heard
 
     def PlaySoundW(self, wav: bytes | None, _module: None, how: int) -> bool:
+        heard = "stop" if wav is None else f"{_spelled(wav)}, {how}"
         with self._heard.open("a", encoding="utf-8") as file:
-            print("stop" if wav is None else f"{wav.decode()}, {how}", file=file)
-        return b"Death" not in (wav or b"")
+            print(heard, file=file)
+        return "Death" not in heard
 
 
 def decode(clip: bytes) -> bytes:
+    """Return a real WAV file that spells the clip's name, a letter to a sample."""
     assert threading.current_thread() is not threading.main_thread()
-    return clip
+    wav = BytesIO()
+    with wave.open(wav, "wb") as sound:
+        sound.setparams((1, 2, 48_000, 0, "NONE", ""))
+        # The first is for how loud it is. Scaled, each is a whole number still.
+        sound.writeframes(array("h", [100 * each for each in (100, *clip)]).tobytes())
+    return wav.getvalue()
+
+
+def _spelled(wav: bytes) -> str:
+    with wave.open(BytesIO(wav)) as sound:
+        first, *letters = array("h", sound.readframes(sound.getnframes()))
+    volume = first // 100
+    return f"{bytes(each // volume for each in letters).decode()}, {volume}%"
 
 
 def use(folder: Path) -> None:

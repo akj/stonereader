@@ -13,17 +13,20 @@ import json
 import logging
 import re
 import threading
+import wave
+from array import array
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from stonereader.prototype import settings
 from stonereader.prototype.files import write
 from stonereader.prototype.misnamed import MISNAMED
 from stonereader.prototype.pages import Card
-from stonereader.services._hs_install import detect_install
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +67,10 @@ def find(cards: tuple[Card, ...], stopped: threading.Event) -> list[Sound]:
     """
     if not cards:
         return [Sound("Select a card first")]
-    install = detect_install()
-    if install is None or not (install / _VERSION).is_file():
-        return [Sound("Sounds come from Hearthstone, which isn't in Program Files")]
+    try:
+        install = _install()
+    except FileNotFoundError as exc:
+        return [Sound(str(exc))]
     clips = _clips(install, stopped)
     filed = _file(clips, cards)
     found = []
@@ -80,6 +84,15 @@ def find(cards: tuple[Card, ...], stopped: threading.Event) -> list[Sound]:
         for label, clip in _numbered(named):
             found.append(Sound(f"{whose}{label}", clips[clip], clip))
     return found
+
+
+def _install() -> Path:
+    chosen = settings.read()
+    install = chosen.install()
+    if install is None or not (install / _VERSION).is_file():
+        where = f"which isn't in {chosen.place}"
+        raise FileNotFoundError(f"Sounds come from Hearthstone, {where}")
+    return install
 
 
 def _file(
@@ -219,14 +232,12 @@ def warm_up() -> None:
 
 
 def decode(sound: Sound) -> bytes:
-    """Return a sound as a WAV file, without playing it."""
-    install = detect_install()
-    if install is None:
-        raise FileNotFoundError("Hearthstone isn't in Program Files any more")
+    """Return a sound as a WAV file, as loud as you chose, without playing it."""
+    install = _install()
     with _decoding:
         for clip in _unity(install)(sound.bundle):
             if clip.peek_name() == sound.clip:
-                return _wav(clip.read())
+                return _quieter(_wav(clip.read()), settings.read().volume)
     raise FileNotFoundError("Hearthstone doesn't have it any more")
 
 
@@ -246,6 +257,24 @@ def _wav(clip: Any) -> bytes:
         return next(iter(sound_to_wav(decoded, "", False).values()))
     finally:
         decoded.release()
+
+
+def _quieter(wav: bytes, volume: int) -> bytes:
+    """Scale a sound's samples, which leaves every volume in Windows as it is.
+
+    Music can take half a second, which the window mustn't.
+    """
+    if volume == 100:
+        return wav
+    with wave.open(BytesIO(wav)) as sound:
+        about = sound.getparams()
+        samples = array("h", sound.readframes(about.nframes))  # All are 16-bit.
+    scaled = array("h", [int(sample * volume / 100) for sample in samples])
+    quieter = BytesIO()
+    with wave.open(quieter, "wb") as sound:
+        sound.setparams(about)
+        sound.writeframes(scaled.tobytes())
+    return quieter.getvalue()
 
 
 @cache

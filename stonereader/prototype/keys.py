@@ -17,20 +17,23 @@ import wx
 from accessible_output2.outputs.auto import Auto
 
 from stonereader.prototype.pages import Page, Row
+from stonereader.prototype.settings import HOTKEYS
 
 logger = logging.getLogger(__name__)
 
 _user32 = ctypes.WinDLL("user32")
-# Control, Shift, and only once however long they're held.
-_CHORD = 0x2 | 0x4 | 0x4000
+# Answer only once, however long it's held.
+_ONCE = 0x4000
+# The keys count from 1, and this is the last number Windows allows.
+_TRIAL = 0xBFFF
 _CHECK_EVERY_MS = 250
 
 
 @dataclass(frozen=True)
 class Key:
-    """A letter to press with Control+Shift, what it tells you, and how."""
+    """What a hotkey is called in the settings, what it tells you, and how."""
 
-    letter: str
+    name: str
     tells: str
     answer: Callable[[], str | Page]
 
@@ -45,18 +48,20 @@ class GameKeys:
         self,
         frame: wx.Frame,
         keys: list[Key],
+        hotkeys: dict[str, str],
         say: Callable[[str], None],
         show: Callable[[Page], bool],
         in_game: Callable[[], bool],
     ) -> None:
         # wx has its own way to do this, but it drops the part about once.
         self._window = frame.GetHandle()
-        self._keys = dict(enumerate(keys, 1))
+        self.keys = keys
+        self._hotkeys = hotkeys
         self._say = say
         self._show = show
         self._in_game = in_game
         self._held = False
-        self._taken: set[Key] = set()
+        self._taken: list[str] = []
         frame.Bind(wx.EVT_HOTKEY, self._on_key)
         self._timer = wx.Timer(frame)
         frame.Bind(wx.EVT_TIMER, lambda _event: self.check(), self._timer)
@@ -69,30 +74,51 @@ class GameKeys:
         in_game = self._in_game()
         if in_game == self._held:
             return
-        self._held = in_game
-        taken = set()
-        for number, key in self._keys.items():
-            if not in_game:
-                _user32.UnregisterHotKey(self._window, number)
-            elif not _user32.RegisterHotKey(
-                self._window, number, _CHORD, ord(key.letter)
-            ):
-                taken.add(key)
-        if new := taken - self._taken:
-            letters = " and ".join(sorted(key.letter for key in new))
-            self._say(f"Another program has Control Shift {letters}")
-        if in_game:
-            self._taken = taken
+        if not in_game:
+            self._let_go()
+            return
+        self._held = True
+        taken = []
+        for number, key in enumerate(self.keys, 1):
+            hotkey = self._hotkeys[key.name]
+            if not self._take(number, hotkey):
+                taken.append(hotkey)
+        if new := [hotkey for hotkey in taken if hotkey not in self._taken]:
+            self._say(f"Another program has {' and '.join(new).replace('+', ' ')}")
+        self._taken = taken
+
+    def is_free(self, hotkey: str) -> bool:
+        """Return whether no other program has a hotkey, by taking it for a moment."""
+        self._let_go()  # You may have come from Hearthstone just now.
+        is_free = self._take(_TRIAL, hotkey)
+        _user32.UnregisterHotKey(self._window, _TRIAL)
+        return is_free
+
+    def use(self, hotkeys: dict[str, str]) -> None:
+        """Hold these instead, from the next time you're in Hearthstone."""
+        self._let_go()
+        self._hotkeys = hotkeys
+        self._taken = [hotkey for hotkey in self._taken if hotkey in hotkeys.values()]
 
     def page(self) -> Page:
         """List the keys, and say if another program has one."""
         rows = []
-        for key in self._keys.values():
-            text = f"Control+Shift+{key.letter}: {key.tells}"
-            if key in self._taken:
+        for key in self.keys:
+            hotkey = self._hotkeys[key.name]
+            text = f"{hotkey}: {key.tells}"
+            if hotkey in self._taken:
                 text += ". Another program has this key"
             rows.append(Row(text, f"{text}.\nIt works while you're in Hearthstone."))
         return Page("Keys during a game", rows)
+
+    def _take(self, number: int, hotkey: str) -> bool:
+        how, key = HOTKEYS[hotkey]
+        return bool(_user32.RegisterHotKey(self._window, number, how | _ONCE, key))
+
+    def _let_go(self) -> None:
+        for number in range(1, len(self.keys) + 1):
+            _user32.UnregisterHotKey(self._window, number)
+        self._held = False
 
     def _on_close(self, event: wx.CloseEvent) -> None:
         self._timer.Stop()
@@ -100,7 +126,7 @@ class GameKeys:
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         try:
-            answer = self._keys[event.GetId()].answer()
+            answer = self.keys[event.GetId() - 1].answer()
         except Exception:
             logger.exception("could not answer a key")
             answer = "StoneReader couldn't read this game"
