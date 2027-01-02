@@ -62,8 +62,12 @@ class Deck:
 
 @dataclass(frozen=True)
 class GameLog:
-    """One game's packets, and what the log says around them."""
+    """One game's packets, and what the log says around them.
 
+    The seed tells it from every other game. A file may not say what it is.
+    """
+
+    seed: str
     started: datetime
     deck: Deck | None
     watched: bool
@@ -152,9 +156,15 @@ def _unmarked(log: bytes) -> bytes:
     return b"".join([*kept, log[at:]])
 
 
-def games(folder: Path) -> Iterator[GameLog]:
-    """Yield every game in Hearthstone's sessions or the saved ones, newest first."""
-    return map(_read, _by_game(folder))
+def games(folder: Path, only: set[str] | None = None) -> Iterator[GameLog]:
+    """Yield every game in Hearthstone's sessions or the saved ones, newest first.
+
+    ``only`` picks some by their seeds. Finding them takes a moment, and reading
+    one takes about a second.
+    """
+    for found in _by_game(folder):
+        if only is None or found[0].seed.decode() in only:
+            yield _read(found)
 
 
 def deck_games(folder: Path) -> Iterator[GameLog]:
@@ -186,7 +196,8 @@ def lone_game(log: bytes, written: datetime) -> GameLog:
     stamp = first[1].decode("utf-8", "replace")
     # A ZIP rounds its times, so the log can seem older than its first line.
     [started] = _dated(written - timedelta(hours=23), [stamp])
-    return _read([_Stretch(started, b"", deck=None, log=log)])
+    seed = _seed(log, first.start(), len(log)) or b""
+    return _read([_Stretch(started, seed, deck=None, log=log)])
 
 
 def current(logs_dir: Path) -> GameLog | None:
@@ -315,6 +326,7 @@ def _read(stretches: list[_Stretch]) -> GameLog:
     # A copy may say so after a reconnect, but not at the start.
     watched = any(stretch.watched for stretch in stretches)
     return GameLog(
+        seed=stretches[0].seed.decode(),
         started=stretches[0].at,
         # Whatever you queued with before isn't what you watched.
         deck=None if watched else stretches[0].deck,

@@ -17,8 +17,11 @@ from hearthstone.enums import GameTag
 from hslog import LogParser
 from hsreplay.document import HSReplayDocument
 
+from stonereader.prototype.cards import Cards
 from stonereader.prototype.games import GamePage
 from stonereader.prototype.logs import _read_line
+from stonereader.prototype.pages import Row
+from stonereader.prototype.records import Records
 from stonereader.prototype.replays import Replays
 from tests.test_prototype import CARDS, REWIND, WIN, play
 from tests.test_prototype_decks import BATTLEGROUNDS
@@ -29,13 +32,16 @@ TITLE = (
 )
 
 
-def hsreplay(path: Path, *logs: str) -> Path:
+COUNTED = TITLE.replace("From a file, ", "From a file, counted, ")
+
+
+def hsreplay(path: Path, *logs: str, mode: str = "7") -> Path:
     parser = LogParser()
     # Other programs know the date, which the log itself doesn't say.
     parser._current_date = datetime(2026, 1, 3, 2)
     for line in "".join(logs).splitlines():
         _read_line(parser, line)
-    about = {"hs_game_type": "7", "format": "1"}
+    about = {"hs_game_type": mode, "format": "1"}
     document = HSReplayDocument.from_parser(parser, game_meta=about)
     path.write_text(document.to_xml(), "utf-8")
     return path
@@ -81,6 +87,7 @@ def test_an_old_file_without_a_mode_or_turn_numbers_reads_right(tmp_path: Path) 
         "January 3, 2:27 AM"
     )
     assert page.rows == own.rows
+    assert page.result is None  # It may not be a mode that counts.
 
 
 @pytest.mark.parametrize(
@@ -353,3 +360,98 @@ def test_the_old_apps_games_come_along_and_its_files_stay(tmp_path: Path) -> Non
 
     assert kept(home) == []
     assert saved.read_bytes() == before
+
+
+def all_decks(home: Path) -> list[Row]:
+    """Return your record as it is after a restart."""
+    return Records(home / "saved", CARDS, Replays(home)).all_decks().rows
+
+
+def count(home: Path, file: Path, cards: Cards = CARDS) -> Path:
+    """Open a file and count it as yours. Return the copy of it."""
+    page = Replays(home).open(file, cards)
+    assert page.file
+    Replays(home).count(page.file, page.result)
+    return page.file
+
+
+def test_a_file_counts_once_you_say_so_until_you_take_it_back(tmp_path: Path) -> None:
+    file = hdtreplay(tmp_path / "friend.hdtreplay", WIN)
+    Replays(tmp_path).open(file, CARDS)
+    assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
+
+    copy = count(tmp_path, file)
+
+    assert kept(tmp_path) == [COUNTED]
+    assert Replays(tmp_path).open(file, CARDS).title == COUNTED
+    rows = all_decks(tmp_path)
+    assert [row.text for row in rows] == [
+        "1 win, 0 losses, 100 percent",
+        "Against Death Knight, 1 win, 0 losses, 100 percent",
+    ]
+    assert rows[1].games
+    assert [page.title for page in rows[1].games()] == [COUNTED]
+
+    Replays(tmp_path).count(copy, None)
+
+    assert kept(tmp_path) == [TITLE]
+    assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
+
+
+def test_a_counted_game_you_remove_no_longer_counts(tmp_path: Path) -> None:
+    file = hdtreplay(tmp_path / "friend.hdtreplay", WIN)
+    Replays(tmp_path).remove(count(tmp_path, file))
+
+    assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
+    assert Replays(tmp_path).open(file, CARDS).title == TITLE
+
+
+def test_a_game_counts_once_however_many_files_have_it(tmp_path: Path) -> None:
+    for file in (
+        hsreplay(tmp_path / "friend.hsreplay", WIN),
+        hdtreplay(tmp_path / "friend.hdtreplay", WIN),
+        hdtreplay(tmp_path / "older.hdtreplay", REWIND),
+    ):
+        count(tmp_path, file)
+    assert all_decks(tmp_path)[0].text == "2 wins, 0 losses, 100 percent"
+
+    play(tmp_path, WIN)  # Your own, with the deck you queued.
+
+    whole, *_against = all_decks(tmp_path)
+    assert whole.text == "2 wins, 0 losses, 100 percent"
+    assert whole.games
+    assert [page.title.split(", ")[:3] for page in whole.games()] == [
+        ["Won against Death Knight", "Odyn Warrior", "9 turns"],
+        ["From a file", "counted", "Won against Rogue"],
+    ]
+
+
+def test_only_ranked_and_casual_games_that_ended_can_count(tmp_path: Path) -> None:
+    tied = WIN.replace("=WON", "=TIED").replace("=LOST", "=TIED")
+    for file, can_count in (
+        (hsreplay(tmp_path / "casual.xml", WIN, mode="8"), True),
+        (hsreplay(tmp_path / "arena.xml", WIN, mode="3"), False),
+        (hdtreplay(tmp_path / "tied.hdtreplay", tied), False),
+        (hdtreplay(tmp_path / "unfinished.hdtreplay", WIN[: len(WIN) // 2]), False),
+    ):
+        page = Replays(tmp_path).open(file, CARDS)
+        assert (page.result is not None) == can_count, file.name
+
+
+def test_a_game_counted_without_card_data_learns_its_class(tmp_path: Path) -> None:
+    file = hdtreplay(tmp_path / "friend.hdtreplay", WIN)
+    count(tmp_path, file, Cards([]))
+    assert all_decks(tmp_path)[1].text.startswith("Against unknown class, 1 win")
+
+    assert kept(tmp_path) == [COUNTED]
+
+    assert all_decks(tmp_path)[1].text.startswith("Against Death Knight, 1 win")
+
+
+def test_a_damaged_note_of_what_counts_leaves_that_game_out(tmp_path: Path) -> None:
+    count(tmp_path, hdtreplay(tmp_path / "older.hdtreplay", REWIND))
+    copy = count(tmp_path, hdtreplay(tmp_path / "friend.hdtreplay", WIN))
+    (tmp_path / "counted" / copy.name).write_text("{")
+
+    assert all_decks(tmp_path)[0].text == "1 win, 0 losses, 100 percent"
+    assert TITLE in kept(tmp_path)

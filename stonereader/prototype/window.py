@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable
 from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from math import inf
 from pathlib import Path
 
@@ -24,10 +25,11 @@ import wx
 from stonereader.prototype import sounds
 from stonereader.prototype.cards import CLASSES, COSTS, Cards
 from stonereader.prototype.decks import DeckPage, kept_page
-from stonereader.prototype.games import GamePage
+from stonereader.prototype.games import GamePage, Result
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.pages import Card, Page, Row, notice
-from stonereader.prototype.replays import KINDS, Replays
+from stonereader.prototype.records import Records
+from stonereader.prototype.replays import KINDS, Replays, marked
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,7 @@ _LB_GETCARETINDEX = 0x19F
 class Library:
     """Everything the main window shows. Games take a while, so they stream."""
 
+    records: Records
     decks: list[Page]
     kept: Kept
     replays: Replays
@@ -146,10 +149,14 @@ class _Rows:
         self._show_details()
 
     @property
+    def selected(self) -> Row | None:
+        row = max(0, self.list.GetSelection())  # None yet means the first.
+        return self._rows[row] if self._rows else None
+
+    @property
     def cards(self) -> tuple[Card, ...]:
         """Return the cards the selected row is about."""
-        row = max(0, self.list.GetSelection())  # None yet means the first.
-        return self._rows[row].cards if self._rows else ()
+        return self.selected.cards if self.selected else ()
 
     def step_heading(self, step: int) -> None:
         """Move to the next or previous heading, such as a turn."""
@@ -162,8 +169,7 @@ class _Rows:
             row += step
 
     def _show_details(self) -> None:
-        row = max(0, self.list.GetSelection())  # None yet means the first.
-        self.details.ChangeValue(self._rows[row].details if self._rows else "")
+        self.details.ChangeValue(self.selected.details if self.selected else "")
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         steps: dict[int, int] = {wx.WXK_PAGEDOWN: 1, wx.WXK_PAGEUP: -1}
@@ -203,13 +209,14 @@ class _Pages(_Choices):
 
     def __init__(
         self,
-        tabs: wx.Notebook,
+        parent: wx.Window,
         label: str,
         rows_label: str,
         order: Callable[[Page], float] = lambda _page: 0,
     ) -> None:
-        super().__init__(tabs, label, "&Open", self.open_selected)
-        self._tabs = tabs
+        super().__init__(parent, label, "&Open", self.open_selected)
+        # You may be on another tab by the time a page closes.
+        self._back = parent if isinstance(parent, wx.Notebook) else self
         self._order = order
         self._pages: list[Page] = []
         self.is_waiting = False
@@ -236,6 +243,37 @@ class _Pages(_Choices):
             else:
                 self.list.Insert(page.title, at)
 
+    def fill(
+        self,
+        read: Callable[[], Iterable[Page]],
+        is_wanted: Callable[[], bool],
+        none: str,
+    ) -> None:
+        """List pages as they're read, which another thread does until they aren't wanted.
+
+        ``none`` is what to say if there weren't any.
+        """
+
+        def add(page: Page) -> None:
+            # What was read before can still be on its way here. And a file you've
+            # opened since has a newer row.
+            if is_wanted() and not _is_removed(page) and not self.of_same_file(page):
+                self.add(page)
+
+        def finish() -> None:
+            if is_wanted() and self.is_waiting:
+                self.say(none)
+
+        try:
+            for page in read():
+                if not is_wanted():
+                    return
+                wx.CallAfter(add, page)
+        except Exception as exc:
+            logger.exception("could not load everything")
+            wx.CallAfter(add, notice(f"Could not load everything: {exc}"))
+        wx.CallAfter(finish)
+
     @property
     def selected(self) -> Page | None:
         row = max(0, self.list.GetSelection())  # None yet means the first.
@@ -247,7 +285,8 @@ class _Pages(_Choices):
             self.add(page)
         # First, or the focus would pass through another row on the way.
         self.list.select(self._pages.index(page))
-        self._tabs.SetSelection(self._tabs.FindPage(self))
+        if isinstance(self._back, wx.Notebook):
+            self._back.SetSelection(self._back.FindPage(self))
         self.list.SetFocus()
 
     def of_same_file(self, page: Page) -> list[Page]:
@@ -256,6 +295,17 @@ class _Pages(_Choices):
             return []
         games = (each for each in self._pages if isinstance(each, GamePage))
         return [each for each in games if each.file == page.file]
+
+    def replace(self, page: Page, new: Page) -> None:
+        """Put a page where another is, or add it if that isn't here."""
+        if page not in self._pages:
+            self.add(new)
+            return
+        row = self._pages.index(page)
+        self._pages[row] = new
+        # If you're on it, you stay there and hear it. A list that's showing would
+        # say so even without the focus.
+        self.list.SetString(row, new.title)
 
     def remove(self, page: Page) -> None:
         row = self._pages.index(page)
@@ -268,7 +318,7 @@ class _Pages(_Choices):
 
     def open_selected(self) -> None:
         if page := self.selected:
-            _open(PageFrame(self._tabs, page, self._rows_label), self._tabs)
+            _open(PageFrame(self._back, page, self._rows_label), self._back)
 
 
 class _Search(wx.Panel):
@@ -373,9 +423,11 @@ class MainFrame(wx.Frame):
         self._loading = 0
         self._one_load = threading.Lock()
         self._over_game: PageFrame | None = None
+        # As it's in the Decks tab, where it goes when your record changes.
+        self._all_decks = Page("All decks", [])
         self._tabs = wx.Notebook(self)
         self.games = _Pages(self._tabs, "&Games", "&Plays", _newest_first)
-        self.decks = _Pages(self._tabs, "&Decks", "&Contents")
+        self.decks = _Pages(self._tabs, "&Decks", "&Contents", _all_decks_first)
         self.cards = _Search(self._tabs)
         self._tabs.AddPage(self.games, "Games")
         self._tabs.AddPage(self.decks, "Decks")
@@ -399,6 +451,9 @@ class MainFrame(wx.Frame):
         )
         # You can paste a deck from any tab.
         self._copy_item, _paste_item, self._remove_item = menu.MenuItems
+        self._count_item = menu.AppendCheckItem(wx.ID_ANY, "Count as &yours\tCtrl+Y")
+        self.Bind(wx.EVT_MENU, lambda _event: self._count(), self._count_item)
+        self.Bind(wx.EVT_MENU_OPEN, self._on_menu)
         self._enable_items()
         self.games.button.SetDefault()
         self.games.list.SetFocus()
@@ -459,6 +514,12 @@ class MainFrame(wx.Frame):
         tab = self._tabs.GetCurrentPage()
         self._copy_item.Enable(tab is self.decks)
         self._remove_item.Enable(tab is not self.cards)
+        self._count_item.Enable(tab is self.games)
+
+    def _on_menu(self, event: wx.MenuEvent) -> None:
+        event.Skip()
+        page = self.games.selected
+        self._count_item.Check(isinstance(page, GamePage) and page.is_counted)
 
     def _copy_code(self) -> None:
         page = self.decks.selected
@@ -511,6 +572,38 @@ class MainFrame(wx.Frame):
             _say(f"StoneReader could not remove this: {exc}")
         else:
             tab.remove(page)
+            if tab is self.games:
+                self._update_record()
+
+    def _count(self) -> None:
+        """Count a game from a file as yours, or stop counting it."""
+        match self.games.selected:
+            case GamePage(file=Path() as file, result=Result() as result) as page:
+                pass
+            case _:
+                _say(
+                    "You can count Ranked and Casual games you opened from a file, if "
+                    "they were won or lost. Your own games count by themselves."
+                )
+                return
+        if self.library is None:
+            return
+        try:
+            self.library.replays.count(file, None if page.is_counted else result)
+        except Exception as exc:
+            logger.exception("could not count %s", page.title)
+            _say(f"StoneReader could not save this: {exc}")
+        else:
+            # So you hear what it says now, even from the button.
+            self.games.list.SetFocus()
+            self.games.replace(page, marked(page, not page.is_counted))
+            self._update_record()
+
+    def _update_record(self) -> None:
+        """Show your record with all decks as it is now."""
+        if self.library and not self.decks.is_waiting:
+            before, self._all_decks = self._all_decks, self.library.records.all_decks()
+            self.decks.replace(before, self._all_decks)
 
     def _open_files(self) -> None:
         if self.library is None:
@@ -556,41 +649,32 @@ class MainFrame(wx.Frame):
     def _work(self, loading: int) -> None:
         # Loading saves games too, which two loads mustn't do at once.
         with self._one_load:
-            try:
-                library = self._load()
-                wx.CallAfter(self._show, loading, library)
-                for game in library.games:
-                    if loading != self._loading:
-                        return  # A refresh started over.
-                    wx.CallAfter(self._add, loading, game)
-            except Exception as exc:
-                logger.exception("could not load everything")
-                problem = f"Could not load everything: {exc}"
-                wx.CallAfter(self._add, loading, notice(problem))
+            self.games.fill(
+                partial(self._read, loading),
+                lambda: bool(self) and loading == self._loading,  # Until a refresh.
+                "No games found. Hearthstone hasn't kept a log of any",
+            )
         wx.CallAfter(self._finish, loading)
+
+    def _read(self, loading: int) -> Iterable[Page]:
+        library = self._load()
+        wx.CallAfter(self._show, loading, library)
+        return library.games
 
     def _show(self, loading: int, library: Library) -> None:
         # What was read before a refresh can still be on its way here.
         if self and loading == self._loading:
             self.library = library
             self.cards.use(library.cards)
-            if library.decks:
-                self.decks.add(*library.decks)
+            self._all_decks = library.records.all_decks()
+            if library.decks or self._all_decks.rows[0].games:
+                self.decks.add(self._all_decks, *library.decks)
             else:
                 self.decks.say("No decks found. Hearthstone lists them as you log in")
 
-    def _add(self, loading: int, game: Page) -> None:
-        if not self or loading != self._loading or _is_removed(game):
-            return
-        # A file you've opened since has a newer row.
-        if not self.games.of_same_file(game):
-            self.games.add(game)
-
     def _finish(self, loading: int) -> None:
-        """Say so when a list never got anything."""
+        """Say so when the other tabs never got anything."""
         if self and loading == self._loading:
-            if self.games.is_waiting:
-                self.games.say("No games found. Hearthstone hasn't kept a log of any")
             if self.decks.is_waiting:
                 self.decks.say("The decks couldn't be loaded")
             self.cards.give_up()
@@ -606,7 +690,7 @@ class PageFrame(wx.Frame):
         self._panel.SetSizer(self.rows.sizer)
         # Page Up and Page Down stay out of the shortcuts, which would take
         # them from the details box too.
-        _add_menu(
+        menu = _add_menu(
             self,
             "&Go",
             ("&Next heading (Page Down)", lambda: self.rows.step_heading(1)),
@@ -614,11 +698,49 @@ class PageFrame(wx.Frame):
             (_SOUNDS, self._open_sounds),
             ("&Close\tEsc", self.Close),
         )
+        if any(row.games for row in page.rows):
+            self._games_item = menu.Prepend(
+                wx.ID_ANY, "&Open the games in this record\tEnter"
+            )
+            self.Bind(wx.EVT_MENU, lambda _event: self._open_games(), self._games_item)
+            # Windows asks for this before a shortcut too, so Enter does nothing on
+            # a row that isn't a record.
+            self.Bind(wx.EVT_MENU_OPEN, self._on_menu)
+            self.rows.list.Bind(
+                wx.EVT_LISTBOX_DCLICK, lambda _event: self._open_games()
+            )
         self.rows.show(page.rows)
         self.rows.list.SetFocus()
 
+    def _on_menu(self, event: wx.MenuEvent) -> None:
+        event.Skip()
+        row = self.rows.selected
+        self._games_item.Enable(row is not None and row.games is not None)
+
+    def _open_games(self) -> None:
+        row = self.rows.selected
+        if row and row.games:
+            _open(_RecordFrame(self, row.text, row.games), self._panel)
+
     def _open_sounds(self) -> None:
         _open(_SoundsFrame(self, self.rows.cards), self._panel)
+
+
+class _RecordFrame(wx.Frame):
+    """The games a record counts, listed as they're read from what's saved."""
+
+    def __init__(
+        self, parent: wx.Window, title: str, read: Callable[[], Iterable[Page]]
+    ) -> None:
+        super().__init__(parent, title=title, size=wx.Size(900, 600))
+        games = _Pages(self, "&Games", "&Plays", _newest_first)
+        _add_menu(self, "&Go", ("&Close\tEsc", self.Close))
+        games.button.SetDefault()
+        games.wait("Loading games")
+        games.list.SetFocus()
+        none = "StoneReader can't find these games any more"
+        args = read, lambda: bool(self), none  # Until you close it.
+        threading.Thread(target=games.fill, args=args, daemon=True).start()
 
 
 class _SoundsFrame(wx.Frame):
@@ -731,6 +853,10 @@ def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
     if not _go_to(_user32.FindWindowW(None, _TITLE)):
         _say("StoneReader is already open.")
+
+
+def _all_decks_first(page: Page) -> float:
+    return isinstance(page, DeckPage)
 
 
 def _newest_first(page: Page) -> float:

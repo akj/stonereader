@@ -35,7 +35,7 @@ from tests.hidden_desktop import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
-SOUNDS = ord("L")
+SOUNDS, YOURS = ord("L"), ord("Y")
 _SESSION = "Hearthstone_2026_01_02_21_00_00"
 
 # The app with nothing to hear it by. What would play is written down.
@@ -320,6 +320,47 @@ def test_a_deck_can_be_copied_pasted_and_removed(tmp_path: Path) -> None:
     run(tmp_path, _copy_and_paste_decks, ("-c", _WITH_A_CLIPBOARD, str(clipboard)))
 
 
+def _open_what_a_record_counts(_session: Path, app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses, 100 percent")
+    app.press(DOWN)
+    app.wait_for("Odyn, Wild Warrior, 1 win, 0 losses, 100 percent")
+    app.press(ENTER)
+    app.wait_for("2 mana, 2 cards")
+    # Only a record opens anything.
+    app.press(ENTER)
+    app.stays_quiet()
+    app.press(DOWN)
+    app.wait_for("Shield Block, 2 copies")
+    app.press(DOWN)
+    app.wait_for("1 win, 0 losses, 100 percent")
+    app.press(DOWN)
+    app.wait_for("Against Death Knight, 1 win")
+    app.press(TAB)
+    app.wait_for("")
+    app.press(ENTER)
+    app.stays_quiet()
+    app.press(TAB, SHIFT)
+    app.wait_for("Against Death Knight, 1 win")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight, Odyn, 9 turns")
+    app.press(ENTER)
+    app.wait_for("Warrior against Death Knight. You went first.")
+    app.press(ESCAPE)
+    app.wait_for("Won against Death Knight, Odyn, 9 turns")
+    app.press(ESCAPE)
+    app.wait_for("Against Death Knight, 1 win")
+    app.press(ESCAPE)
+    app.wait_for("Odyn, Wild Warrior")
+
+
+def test_enter_on_a_record_lists_its_games_and_escape_goes_back(
+    tmp_path: Path,
+) -> None:
+    run(tmp_path, _open_what_a_record_counts)
+
+
 # The app, where each window that asks which file to open is given the next one.
 _WITH_FILES = """
 import sys
@@ -395,13 +436,18 @@ def _open_replays(session: Path, app: App) -> None:
 FROM_A_FILE = "From a file, Won against Rogue, Druid, 7 turns, Ranked Wild, "
 
 
-def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
+def _pack(file: Path, day: int) -> None:
+    """Write a game as Hearthstone Deck Tracker does, on a day in January."""
     log = gzip.decompress((FIXTURES / "ranked_rewind.log.gz").read_bytes())
+    with zipfile.ZipFile(file, "w") as packed:
+        ended = zipfile.ZipInfo("output_log.txt", (2026, 1, day, 21, 50, 0))
+        packed.writestr(ended, log)
+
+
+def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
     files = [tmp_path / "newer.hdtreplay", tmp_path / "older.hdtreplay"]
     for file, day in zip(files, (3, 1), strict=True):
-        with zipfile.ZipFile(file, "w") as packed:
-            ended = zipfile.ZipInfo("output_log.txt", (2026, 1, day, 21, 50, 0))
-            packed.writestr(ended, log)
+        _pack(file, day)
 
     opened = [*files, files[1], files[0]]
     run(tmp_path, _open_replays, ("-c", _WITH_FILES, *map(str, opened)))
@@ -409,6 +455,56 @@ def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
     assert all(file.exists() for file in files)
     kept = (tmp_path / "home" / ".stonereader" / "files").iterdir()
     assert sum(len(file.name) == 32 for file in kept) == 1
+
+
+def _count_a_replay(_session: Path, app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    app.press(ESCAPE)
+    app.wait_for("From a file, Won against Rogue")
+    app.press(YOURS, CTRL)
+    app.wait_for("From a file, counted, Won against Rogue")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 2 wins, 0 losses")
+    app.press(TAB, CTRL)
+    app.wait_for("")
+    app.press(TAB, CTRL)
+    app.wait_for("From a file, counted, Won against Rogue")
+    app.press(YOURS, CTRL)
+    app.wait_for("From a file, Won against Rogue")
+    app.press(YOURS, CTRL)
+    app.wait_for("From a file, counted, Won against Rogue")
+    app.press(F5)
+    app.wait_for("Won against Death Knight")
+    # Your own can't be taken back. The message has one button.
+    app.press(YOURS, CTRL)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    # The other was played later, so it goes in above.
+    _wait_until(lambda: app.rows() == 2)
+    app.press(UP)
+    app.wait_for("From a file, counted, Won against Rogue")
+    app.press(DELETE)
+    app.wait_for("&No")
+    app.press_alt("y")
+    app.wait_for("Won against Death Knight")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+
+
+def test_a_replay_counts_as_yours_until_you_take_it_back_or_remove_it(
+    tmp_path: Path,
+) -> None:
+    file = tmp_path / "friend.hdtreplay"
+    _pack(file, day=3)
+
+    run(tmp_path, _count_a_replay, ("-c", _WITH_FILES, str(file)))
+
+    for folder in ("files", "counted"):
+        kept = (tmp_path / "home" / ".stonereader" / folder).iterdir()
+        assert [each.name for each in kept if len(each.name) == 32] == []
 
 
 def _heard(folder: Path) -> str:

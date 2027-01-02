@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import chain, takewhile
 from pathlib import Path
@@ -45,20 +45,32 @@ _RESULTS: dict[int, str] = {
 
 
 @dataclass(frozen=True)
-class GamePage(Page):
-    """One game, and StoneReader's copy of the file it came from, if it did."""
+class Result:
+    """A game you won or lost, and where to find it again.
 
+    That's by its seed, or in StoneReader's copy of the file it came from. A file
+    doesn't say which of your decks you played, so then the deck's number is "".
+    """
+
+    seed: str
     started: datetime
+    deck: str
+    against: str
+    won: bool
     file: Path | None = None
 
 
 @dataclass(frozen=True)
-class Result:
-    """A game you won or lost, with the number of the deck you played."""
+class GamePage(Page):
+    """One game, and its result if it's of a kind that counts in your record.
 
-    deck: str
-    against: str
-    won: bool
+    One from a file has StoneReader's copy of it, and only counts if you say so.
+    """
+
+    started: datetime
+    result: Result | None = None
+    file: Path | None = None
+    is_counted: bool = False
 
 
 # You can log in, which lists your decks, without playing a game.
@@ -87,14 +99,16 @@ def save_logs(logs_dir: Path, saved_dir: Path) -> list[Page]:
     return [notice(text) for text in problems]
 
 
-def load_games(saved_dir: Path, cards: Cards) -> Iterator[Page]:
-    """Yield every saved game, newest first."""
-    for log in games(saved_dir):
+def load_games(
+    saved_dir: Path, cards: Cards, only: set[str] | None = None
+) -> Iterator[GamePage]:
+    """Yield every saved game, newest first, or only those with some seeds."""
+    for log in games(saved_dir, only):
         yield _read_or_explain(log, cards)
 
 
 def load_results(saved_dir: Path, cards: Cards) -> list[Result]:
-    """Return every Ranked or Casual game you won or lost with one of your decks."""
+    """Return each Ranked or Casual game you won or lost with your decks, newest first."""
     results = []
     for log in deck_games(saved_dir):
         if log.deck is None or log.game_type not in _COUNTED:
@@ -107,11 +121,20 @@ def load_results(saved_dir: Path, cards: Cards) -> list[Result]:
         except Exception:  # The games list says that this one can't be read.
             logger.exception("could not tell who won the game from %s", log.started)
             continue
-        state = table.players[True].tag(GameTag.PLAYSTATE)
-        if state in (PlayState.WON, PlayState.LOST):
-            won = state == PlayState.WON
-            results.append(Result(log.deck.number, table.classes[False], won))
+        if result := _result(log, table):
+            results.append(result)
     return results
+
+
+def _result(log: GameLog, table: Table) -> Result | None:
+    """Return what a game adds to a record, or None if it's not one that counts."""
+    state = table.players[True].tag(GameTag.PLAYSTATE)
+    is_over = state in (PlayState.WON, PlayState.LOST)
+    if log.watched or log.game_type not in _COUNTED or not is_over:
+        return None
+    deck = log.deck.number if log.deck else ""
+    won = state == PlayState.WON
+    return Result(log.seed, log.started, deck, table.classes[False], won)
 
 
 def _read_or_explain(log: GameLog, cards: Cards) -> GamePage:
@@ -151,7 +174,7 @@ def read_game(log: GameLog, cards: Cards) -> GamePage:
     mode = _MODES.get(log.game_type, "Other mode")
     if log.game_type in _COUNTED:
         mode = f"{mode} {FORMATS.get(log.format_type, '')}".strip()
-    return _told(
+    page = _told(
         log,
         rows,
         f"{result} against {table.classes[False]}",
@@ -159,6 +182,7 @@ def read_game(log: GameLog, cards: Cards) -> GamePage:
         count(turns, "turn"),
         mode,
     )
+    return replace(page, result=_result(log, table))
 
 
 def _told(log: GameLog, rows: list[Row], *parts: str) -> GamePage:
