@@ -121,9 +121,15 @@ def test_a_card_the_opponent_took_is_gone_once_they_show_it(tmp_path: Path) -> N
     before = WIN[: WIN.index(played)].rpartition("\n")[0]
     [control] = [c["id"] for c in DATA if c["name"] == "Crowd Control"]
     stamp = "D 02:40:00.0000000 GameState.DebugPrintPower() -"
+    # One goes to their hand, and one to their deck, which they draw it from later.
     taken = (
-        f"\n{stamp} TAG_CHANGE Entity=4 tag=CONTROLLER value=2 "
-        f"\n{stamp} TAG_CHANGE Entity=4 tag=ZONE value=HAND "
+        f"\n{stamp} BLOCK_START BlockType=POWER Entity=3 EffectCardId= "
+        "EffectIndex=0 Target=0 SubOption=-1 "
+        f"\n{stamp}     TAG_CHANGE Entity=4 tag=CONTROLLER value=2 "
+        f"\n{stamp}     TAG_CHANGE Entity=4 tag=ZONE value=HAND "
+        f"\n{stamp}     TAG_CHANGE Entity=5 tag=CONTROLLER value=2 "
+        f"\n{stamp} BLOCK_END"
+        f"\n{stamp} TAG_CHANGE Entity=5 tag=ZONE value=HAND "
     )
     shown = (
         f"\n{stamp} SHOW_ENTITY - Updating Entity=4 CardID={control}"
@@ -135,8 +141,10 @@ def test_a_card_the_opponent_took_is_gone_once_they_show_it(tmp_path: Path) -> N
     hand = _hand(tmp_path / "taken", before + taken)
     said = during(tmp_path / "shown", before + taken + shown, deck_left)
 
-    assert "Taken from you this turn" in [row.text for row in hand.rows]
-    assert said.startswith("21 cards left: ")
+    texts = [row.text for row in hand.rows]
+    assert "Taken from you this turn" in texts
+    assert "Drawn this turn" in texts
+    assert said.startswith("20 cards left")
     assert ", Crowd Control, " in said
 
 

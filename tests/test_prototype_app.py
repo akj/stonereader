@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import shutil
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -115,7 +116,7 @@ def test_each_tab_goes_straight_to_what_it_is_for(tmp_path: Path) -> None:
     run(tmp_path, _visit_each_tab)
 
 
-def _look_at_their_hand(_session: Path, app: App) -> None:
+def _look_at_their_hand(session: Path, app: App) -> None:
     app.wait_for("Unfinished against Death Knight")
     app.hotkey(2)
     app.wait_for("9 cards in hand, 30 in deck")
@@ -125,6 +126,12 @@ def _look_at_their_hand(_session: Path, app: App) -> None:
     app.hotkey(2)
     app.wait_for("9 cards in hand, 30 in deck")
     app.press(ESCAPE)
+    # The test ends by closing every window, which mustn't count as Escape.
+    asked = session.parents[2] / "asked.txt"
+    until = time.monotonic() + 15
+    while "front 777" not in asked.read_text():
+        assert time.monotonic() < until
+        time.sleep(0.05)
 
 
 def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) -> None:

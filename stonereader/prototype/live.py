@@ -168,6 +168,8 @@ def follow(log: GameLog, cards: Cards) -> LiveGame:
     before: dict[int, tuple[dict[int, str], dict[int, Arrival]]] = {}
     for tree in log.trees:
         for top in tree.packets:
+            # Your cards that changed hands just now, maybe before they moved.
+            taken: set[int] = set()
             for packet in walk(top):
                 number = entity_id(getattr(packet, "entity", None))
                 if isinstance(packet, packets.Block):
@@ -196,6 +198,8 @@ def follow(log: GameLog, cards: Cards) -> LiveGame:
                 elif not game.started.get(number, "seen"):
                     # Even if it's the opponent who shows it, having taken it.
                     game.started[number] = card.card_id
+                if was_mine and not table.mine(card):
+                    taken.add(number)
                 if table.mine(card) or card.zone != Zone.HAND:
                     game.arrived.pop(number, None)
                     continue
@@ -203,18 +207,16 @@ def follow(log: GameLog, cards: Cards) -> LiveGame:
                     known = Arrival("held since you reconnected, or before")
                     game.arrived.setdefault(number, known)
                 elif was_mine or zone != Zone.HAND:
-                    _arrive(game, number, zone, was_mine)
+                    _arrive(game, number, zone, number in taken)
     return game
 
 
-def _arrive(game: LiveGame, number: int, zone: int, was_mine: bool) -> None:
+def _arrive(game: LiveGame, number: int, zone: int, taken: bool) -> None:
     """Note how a card reached the opponent's hand, from where it was before."""
     step = game.table.game.tag(GameTag.STEP)
     if step > Step.BEGIN_MULLIGAN:
         hows: dict[int, str] = {Zone.DECK: "drawn", Zone.PLAY: "returned"}
-        # A card from your deck can change hands before it moves.
-        was_mine = was_mine or (zone == Zone.DECK and number in game.started)
-        how = "taken from you" if was_mine else hows.get(zone, "added")
+        how = "taken from you" if taken else hows.get(zone, "added")
         arrival = Arrival(how, game.table.game.tag(GameTag.TURN))
     elif zone != Zone.DECK:
         # Only the Coin comes from anywhere else, and always hidden.
