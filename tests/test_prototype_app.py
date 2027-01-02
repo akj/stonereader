@@ -16,6 +16,7 @@ from pathlib import Path
 from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
+from tests.fake_sounds import write_hearthstone
 from tests.hidden_desktop import (
     App,
     CTRL,
@@ -31,7 +32,18 @@ from tests.hidden_desktop import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
+SOUNDS = ord("L")
 
+# The app with nothing to hear it by. What would play is written down.
+_SILENT = """
+import sys
+from pathlib import Path
+from stonereader.prototype import __main__
+from tests import fake_sounds
+
+fake_sounds.use(Path(sys.argv[1]))
+__main__.main()
+"""
 
 # Windows plays a sound with its own message box, and a hidden desktop may not stop it.
 # These have the same buttons, and give the focus back before they return as it does.
@@ -62,8 +74,11 @@ runpy.run_module("stonereader.prototype", run_name="__main__")
 # desktop, so this only pretends to take yours.
 _IN_GAME = """
 import sys
+from pathlib import Path
 from stonereader.prototype import __main__, keys, window
+from tests import fake_sounds
 
+fake_sounds.use(Path(sys.argv[1]))
 real = keys._user32
 
 class Windows:
@@ -74,7 +89,7 @@ class Windows:
     def GetForegroundWindow(self):
         return 777
     def SetForegroundWindow(self, window):
-        print("front", window, file=open(sys.argv[1], "a"))
+        print("front", window, file=open(Path(sys.argv[1], "asked.txt"), "a"))
         return True
 
 keys._user32 = window._user32 = Windows()
@@ -376,29 +391,129 @@ def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
     assert sum(len(file.name) == 32 for file in kept) == 1
 
 
+def _listen(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    heard = folder / "heard.txt"
+    app.wait_for("Won against Death Knight")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Select a card first")
+    app.press(ESCAPE)
+    app.wait_for("Won against Death Knight")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+    app.press(DOWN)
+    app.wait_for("Odyn, Wild Warrior")
+    app.press(TAB, CTRL)
+    app.wait_for("")
+    app.type("shield block")
+    app.press(TAB)
+    app.wait_for("&Class: Any class")
+    app.press(TAB)
+    app.wait_for("&Mana cost: Any cost")
+    app.type("2")
+    # From here it's the first card found. Its sounds aren't until the file "find" is
+    # there, but the window still answers.
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Finding the sounds")
+    app.press(ESCAPE)
+    app.wait_for("&Mana cost: 2 mana")
+    app.press(TAB)
+    app.wait_for("Shield Block, 2 mana, spell.")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Finding the sounds")
+    # Away from the list, nothing says that they came.
+    app.press(TAB)
+    app.wait_for("&Play")
+    app.heard.clear()
+    (folder / "find").touch()
+    home = folder / "home" / ".stonereader"
+    _wait_until(lambda: any(home.glob("audio_index_*.json")))
+    app.stays_quiet()
+    heard.write_text("")
+    app.press(ENTER)
+    _wait_until(lambda: "Play" in heard.read_text())
+    app.press(TAB, SHIFT)
+    app.wait_for("Play")
+    app.press(DOWN)
+    app.wait_for("Attack")
+    app.press(ENTER)
+    _wait_until(lambda: "Attack" in heard.read_text())
+    app.press(DOWN)
+    app.wait_for("Death")
+    # Windows won't play this one.
+    app.press(ENTER)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("Death")
+    app.press(ESCAPE)
+    app.wait_for("Shield Block, 2 mana, spell.")
+    _wait_until(lambda: "stop" in heard.read_text())
+    # From a deck.
+    app.press(TAB, CTRL)
+    app.wait_for("Won against Death Knight")
+    app.press(TAB, CTRL)
+    app.wait_for("Odyn, Wild Warrior")
+    app.press(ENTER)
+    app.wait_for("2 mana, 2 cards")
+    app.press(DOWN)
+    app.wait_for("Shield Block, 2 copies")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Play")
+    app.press(ESCAPE)
+    app.wait_for("Shield Block, 2 copies")
+
+
+def test_a_cards_sounds_play_only_on_enter_and_stop_with_their_list(
+    tmp_path: Path,
+) -> None:
+    write_hearthstone(
+        tmp_path, "CORE_EX1_606_Play", "CORE_EX1_606_Attack", "CORE_EX1_606_Death"
+    )
+
+    run(tmp_path, _listen, ("-c", _SILENT, str(tmp_path)))
+
+    # 7 is to carry on meanwhile, from memory, without a beep if it can't.
+    assert (tmp_path / "heard.txt").read_text().split("\n")[:4] == [
+        "CORE_EX1_606_Play, 7",
+        "CORE_EX1_606_Attack, 7",
+        "CORE_EX1_606_Death, 7",
+        "stop",
+    ]
+
+
 def _look_at_their_hand(session: Path, app: App) -> None:
     app.wait_for("Unfinished against Death Knight")
     app.hotkey(2)
     app.wait_for("9 cards in hand, 30 in deck")
     app.press(DOWN)
     app.wait_for("2 cards held since the mulligan")
-    # Pressed again later, it replaces the list from before.
+    app.press(DOWN)
+    app.wait_for("Unknown card")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Play")
+    app.press(ENTER)
+    heard = session.parents[2] / "heard.txt"
+    _wait_until(heard.exists)
+    # Pressed again later, it replaces the list from before, sound and all.
     app.hotkey(2)
     app.wait_for("9 cards in hand, 30 in deck")
     app.press(ESCAPE)
     # The test ends by closing every window, which mustn't count as Escape.
     asked = session.parents[2] / "asked.txt"
     _wait_until(lambda: "front 777" in asked.read_text())
+    _wait_until(lambda: heard.read_text() == "GAME_005_Play, 7\nstop\n")
 
 
 def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) -> None:
     asked = tmp_path / "asked.txt"
     asked.touch()
+    (tmp_path / "find").touch()
+    write_hearthstone(tmp_path, "GAME_005_Play")
 
     run(
         tmp_path,
         _look_at_their_hand,
-        ("-c", _IN_GAME, str(asked)),
+        ("-c", _IN_GAME, str(tmp_path)),
         until=b"BLOCK_START BlockType=PLAY Entity=[entityName=Terror Run",
     )
 

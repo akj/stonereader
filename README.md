@@ -57,10 +57,24 @@ uv run python -m stonereader.prototype
 - Tab from there to the class and mana cost lists to narrow what you find. With
   nothing typed, they list every card that fits, cheapest first. Battlegrounds
   cards have neither, so choosing one leaves them out.
+- On a card found there, a card in a deck or a play in a game, Control+L opens a
+  list of the card's sounds and voice lines, such as Play, Attack and Death. Enter
+  plays one. Escape stops it and goes back to the card.
 
 Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
 downloaded once a day at most. Battlegrounds Duos games are listed but can't be
 read yet.
+
+### Card sounds
+
+The sounds come from the Hearthstone installed on your computer. StoneReader
+doesn't include, download or save any. Finding them takes about ten seconds the
+first time, and again after each Hearthstone update. After that the list opens
+straight away.
+
+Nearly all minions you can put in a deck have sounds, and so do heroes. Most
+spells, weapons and Battlegrounds minions have none under their own name, so for
+those StoneReader says it found none.
 
 ### Saved games
 
@@ -83,4 +97,6 @@ run. On a Windows machine with Hearthstone installed, run it explicitly with:
 
 ```powershell
 uv run pytest -q -m slow_audio tests/test_services/test_audio_integration.py
+# The prototype's own
+uv run pytest -q -m slow_audio tests/test_prototype_sounds.py
 ```

@@ -6,7 +6,7 @@ moment, and nothing has to be kept in step with the game.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -122,18 +122,22 @@ def opponent_hand(game: LiveGame) -> Page | str:
     deck = len(table.in_zone(False, Zone.DECK))
     size = f"{count(len(hand), 'card')} in hand, {deck} in deck"
     rows = [Row(size, size)]
-    alike = Counter(_held(game, card) for card in hand)
-    for (name, how, details), number in alike.items():
+    alike: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    for card in hand:
+        card_id = card.card_id or game.shown.get(card.id, "")
+        alike[_held(game, card, card_id)].append(card_id)
+    for (name, how, details), ids in alike.items():
+        number = len(ids)
         text = ", ".join(filter(None, (name, how)))
         if number > 1:
             text = f"{number} {text}" if name else f"{number} cards {text}"
         text = capital(text)
-        rows.append(Row(text, details or text))
+        rows.append(Row(text, details or text, cards=table.cards.about(ids[0])))
     turn = _round(table.game.tag(GameTag.TURN))
     return Page(f"Opponent's hand, turn {turn}", rows)
 
 
-def _held(game: LiveGame, card: Entity) -> tuple[str, str, str]:
+def _held(game: LiveGame, card: Entity, card_id: str) -> tuple[str, str, str]:
     """Return a card's name if it's known, how it got there, and its details."""
     table = game.table
     arrival = game.arrived[card.id]
@@ -149,7 +153,6 @@ def _held(game: LiveGame, card: Entity) -> tuple[str, str, str]:
         else:
             since = f"held since turn {_round(arrival.turn)}"
             how = f"{maker}, {since}" if maker else since
-    card_id = card.card_id or game.shown.get(card.id, "")
     if not card_id:
         return "", how, details
     return table.cards.name(card_id), how, table.cards.describe(card_id, card.tags)

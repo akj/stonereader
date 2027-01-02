@@ -18,7 +18,7 @@ from stonereader.prototype.cards import Cards
 from stonereader.prototype.keys import GameKeys, Key
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.logs import Deck
-from stonereader.prototype.pages import Page, notice
+from stonereader.prototype.pages import Card, Page, notice
 from stonereader.prototype.table import Table
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
@@ -172,6 +172,9 @@ def test_the_hand_tells_how_long_each_card_was_held(tmp_path: Path) -> None:
         "Drawn this turn",
     ]
     assert page.rows[4].details.startswith("Scion of Insight, ")
+    # Only the card itself counts, not the one that made it.
+    assert [n for n, row in enumerate(page.rows) if row.cards] == [2]
+    assert page.rows[2].cards == (Card("The Coin", ("GAME_005",)),)
 
 
 def test_a_card_they_showed_and_still_hold_is_named(tmp_path: Path) -> None:

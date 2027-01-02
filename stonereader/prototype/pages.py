@@ -6,8 +6,16 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class Card:
+    """A card a row is about, and the ids it may have sounds under, best first."""
+
+    name: str
+    ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Row:
-    """One line to arrow to, and what its details box says.
+    """One line to arrow to, what its details box says, and the cards it's about.
 
     A heading starts a part, such as a turn. Page Up and Page Down move by them.
     """
@@ -15,6 +23,7 @@ class Row:
     text: str
     details: str
     heading: bool = False
+    cards: tuple[Card, ...] = ()
 
 
 @dataclass(frozen=True)

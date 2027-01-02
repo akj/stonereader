@@ -16,7 +16,7 @@ from stonereader.prototype.cards import Cards
 from stonereader.prototype.decks import load_decks, load_kept
 from stonereader.prototype.games import load_results, save_logs
 from stonereader.prototype.kept import Kept
-from stonereader.prototype.pages import Page
+from stonereader.prototype.pages import Card, Page
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
@@ -114,6 +114,15 @@ def test_a_deck_reads_by_mana_cost(tmp_path: Path) -> None:
         ("Fireball, 2 copies", False),
         ("Unknown cost, 1 card", True),
         ("unknown card", False),
+    ]
+    assert [[c.name for c in row.cards] for row in page.rows] == [
+        [],
+        ["Frostbolt"],
+        [],
+        ["Band Manager", "Ice Block"],
+        ["Fireball"],
+        [],
+        [],
     ]
     assert page.rows[3].details == (
         "Band Manager, 4 mana, 4/4, minion.\n"
@@ -299,6 +308,12 @@ def test_filters_keep_the_order_of_a_search_with_words() -> None:
     assert found("titan", "Neutral") == ["Titan", "Herald"]
     assert found("titan", "9 mana") == ["Herald"]
     assert found("titan", "Mage") == found("!!!", "Mage") == []
+
+
+def test_a_card_found_may_have_sounds_under_any_of_its_printings() -> None:
+    [row, _] = CARDS.search("fireball")
+
+    assert row.cards == (Card("Fireball", ("C2", "C6")),)
 
 
 def test_a_card_found_has_its_text_first_and_the_rest_in_its_details() -> None:

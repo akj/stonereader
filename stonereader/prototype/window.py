@@ -1,5 +1,7 @@
 """The prototype's windows: tabs of games, decks and cards, and what each opens.
 
+Any of them can open the sounds of the card you've selected.
+
 Everything here is a stock Windows control that takes focus the normal way, so
 the screen reader does its own reading, spelling and braille.
 """
@@ -19,12 +21,14 @@ from pathlib import Path
 
 import wx
 
+from stonereader.prototype import sounds
 from stonereader.prototype.cards import CLASSES, COSTS, Cards
 from stonereader.prototype.decks import DeckPage, kept_page
 from stonereader.prototype.games import GamePage
 from stonereader.prototype.kept import Kept
-from stonereader.prototype.pages import Page, Row, notice
+from stonereader.prototype.pages import Card, Page, Row, notice
 from stonereader.prototype.replays import KINDS, Replays
+from stonereader.prototype.wording import listed
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +36,9 @@ _user32 = ctypes.WinDLL("user32")
 _TITLE = "StoneReader"
 _MARGIN = 8
 _BUSY = "Another program is using the clipboard. Try again."
+_SOUNDS = "Card &sounds\tCtrl+L"
+# Finding sounds is over sooner than this, except after Hearthstone changes.
+_SOON_MS = 300
 _SW_RESTORE = 9
 _LB_GETCARETINDEX = 0x19F
 
@@ -139,6 +146,12 @@ class _Rows:
         self.list.show([row.text for row in rows])
         self._show_details()
 
+    @property
+    def cards(self) -> tuple[Card, ...]:
+        """Return the cards the selected row is about."""
+        row = max(0, self.list.GetSelection())  # None yet means the first.
+        return self._rows[row].cards if self._rows else ()
+
     def step_heading(self, step: int) -> None:
         """Move to the next or previous heading, such as a turn."""
         row = self.list.GetSelection() + step
@@ -164,7 +177,26 @@ class _Rows:
             self.step_heading(step)
 
 
-class _Pages(wx.Panel):
+class _Choices(wx.Panel):
+    """A list, and a button for the selected row, which Enter presses."""
+
+    def __init__(
+        self, parent: wx.Window, label: str, does: str, act: Callable[[], None]
+    ) -> None:
+        super().__init__(parent)
+        text = wx.StaticText(self, label=label)
+        self.list = _List(self, [])
+        self.button = wx.Button(self, label=does)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(text, 0, wx.ALL, _MARGIN)
+        sizer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, _MARGIN)
+        sizer.Add(self.button, 0, wx.ALL, _MARGIN)
+        self.SetSizer(sizer)
+        self.button.Bind(wx.EVT_BUTTON, lambda _event: act())
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _event: act())
+
+
+class _Pages(_Choices):
     """A list of pages. Enter opens one in its own window.
 
     They're in the order they come, unless ``order`` gives each a number.
@@ -177,22 +209,12 @@ class _Pages(wx.Panel):
         rows_label: str,
         order: Callable[[Page], float] = lambda _page: 0,
     ) -> None:
-        super().__init__(tabs)
+        super().__init__(tabs, label, "&Open", self.open_selected)
         self._tabs = tabs
         self._order = order
         self._pages: list[Page] = []
         self.is_waiting = False
         self._rows_label = rows_label
-        text = wx.StaticText(self, label=label)
-        self.list = _List(self, [])
-        self.open_button = wx.Button(self, label="&Open")
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(text, 0, wx.ALL, _MARGIN)
-        sizer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, _MARGIN)
-        sizer.Add(self.open_button, 0, wx.ALL, _MARGIN)
-        self.SetSizer(sizer)
-        self.open_button.Bind(wx.EVT_BUTTON, lambda _event: self.open_selected())
-        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _event: self.open_selected())
 
     def wait(self, meanwhile: str) -> None:
         """Say something until there are pages, or a reason why not."""
@@ -247,7 +269,7 @@ class _Pages(wx.Panel):
 
     def open_selected(self) -> None:
         if page := self.selected:
-            _open(page, self._rows_label, self._tabs)
+            _open(PageFrame(self._tabs, page, self._rows_label), self._tabs)
 
 
 class _Search(wx.Panel):
@@ -281,6 +303,10 @@ class _Search(wx.Panel):
         self.SetSizer(sizer)
         self.words.Bind(wx.EVT_TEXT_ENTER, lambda _event: self._search())
         self.Bind(wx.EVT_CHOICE, lambda _event: self._look_up())
+
+    @property
+    def selected(self) -> tuple[Card, ...]:
+        return self._found.cards
 
     def use(self, cards: Cards) -> None:
         """Search these cards from now on, starting with any search in waiting."""
@@ -359,6 +385,7 @@ class MainFrame(wx.Frame):
             "&File",
             ("&Open replay files...\tCtrl+O", self._open_files),
             ("&Refresh\tF5", self.refresh),
+            (_SOUNDS, self._open_sounds),
             ("E&xit\tAlt+F4", self.Close),
         )
         menu = _add_menu(
@@ -371,7 +398,7 @@ class MainFrame(wx.Frame):
         # You can paste a deck from any tab.
         self._copy_item, _paste_item, self._remove_item = menu.MenuItems
         self._enable_items()
-        self.games.open_button.SetDefault()
+        self.games.button.SetDefault()
         self.games.list.SetFocus()
         self.refresh()
 
@@ -379,7 +406,7 @@ class MainFrame(wx.Frame):
         """Offer a page in the Help menu, made fresh each time it's opened."""
 
         def show() -> None:
-            _open(page(), "&Keys", self._tabs)
+            _open(PageFrame(self._tabs, page(), "&Keys"), self._tabs)
 
         _add_menu(self, "&Help", (title, show))
 
@@ -411,10 +438,15 @@ class MainFrame(wx.Frame):
         self.decks.wait("Loading decks")
         threading.Thread(target=self._work, args=(self._loading,), daemon=True).start()
 
+    def _open_sounds(self) -> None:
+        tab = self._tabs.GetCurrentPage()
+        cards = tab.selected if isinstance(tab, _Search) else ()
+        _open(_SoundsFrame(self._tabs, cards), self._tabs)
+
     def _on_tab(self, event: wx.BookCtrlEvent) -> None:
         event.Skip()
         tab = self._tabs.GetPage(event.GetSelection())
-        opens = tab.open_button if isinstance(tab, _Pages) else None
+        opens = tab.button if isinstance(tab, _Pages) else None
         self.SetDefaultItem(opens)  # pyright: ignore[reportArgumentType]
         self._enable_items()
 
@@ -564,9 +596,9 @@ class PageFrame(wx.Frame):
 
     def __init__(self, parent: wx.Window | None, page: Page, label: str) -> None:
         super().__init__(parent, title=page.title, size=wx.Size(1000, 700))
-        panel = wx.Panel(self)
-        self.rows = _Rows(panel, label)
-        panel.SetSizer(self.rows.sizer)
+        self._panel = wx.Panel(self)
+        self.rows = _Rows(self._panel, label)
+        self._panel.SetSizer(self.rows.sizer)
         # Page Up and Page Down stay out of the shortcuts, which would take
         # them from the details box too.
         _add_menu(
@@ -574,22 +606,102 @@ class PageFrame(wx.Frame):
             "&Go",
             ("&Next heading (Page Down)", lambda: self.rows.step_heading(1)),
             ("&Previous heading (Page Up)", lambda: self.rows.step_heading(-1)),
+            (_SOUNDS, self._open_sounds),
             ("&Close\tEsc", self.Close),
         )
         self.rows.show(page.rows)
         self.rows.list.SetFocus()
 
+    def _open_sounds(self) -> None:
+        _open(_SoundsFrame(self, self.rows.cards), self._panel)
 
-def _open(page: Page, label: str, tabs: wx.Notebook) -> None:
-    """Open a page in its own window, and go back to the tabs when it closes."""
+
+class _SoundsFrame(wx.Frame):
+    """The sounds of a row's cards. Enter plays one, and closing this stops it."""
+
+    def __init__(self, parent: wx.Window, cards: tuple[Card, ...]) -> None:
+        title = f"{listed(card.name for card in cards)} sounds" if cards else "Sounds"
+        super().__init__(parent, title=title, size=wx.Size(600, 400))
+        self._sounds: list[sounds.Sound] = []
+        self._asked = 0
+        self._closed = threading.Event()
+        self._choices = _Choices(self, "&Sounds", "&Play", self._play)
+        _add_menu(self, "&Go", ("&Close\tEsc", self.Close))
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+        self._choices.button.SetDefault()
+        self._choices.list.SetFocus()
+        threading.Thread(target=self._find, args=(cards,), daemon=True).start()
+        wx.CallLater(_SOON_MS, self._say_finding)
+
+    def _find(self, cards: tuple[Card, ...]) -> None:
+        try:
+            found = sounds.find(cards, self._closed)
+        except Exception as exc:
+            logger.exception("could not find sounds")
+            problem = f"StoneReader couldn't read Hearthstone's sounds: {exc}"
+            found = [sounds.Sound(problem)]
+        wx.CallAfter(self._show, found)
+        if any(sound.clip for sound in found):
+            sounds.warm_up()
+
+    def _say_finding(self) -> None:
+        if self and not self._sounds:
+            self._choices.list.show(["Finding the sounds. This can take a while"])
+
+    def _show(self, found: list[sounds.Sound]) -> None:
+        if self:
+            self._sounds = found
+            self._choices.list.show([sound.text for sound in found])
+
+    def _play(self) -> None:
+        row = max(0, self._choices.list.GetSelection())  # None yet means the first.
+        if row < len(self._sounds) and self._sounds[row].clip:
+            self._asked += 1
+            args = self._asked, self._sounds[row]
+            threading.Thread(target=self._decode, args=args, daemon=True).start()
+
+    def _decode(self, asked: int, sound: sounds.Sound) -> None:
+        try:
+            wav = sounds.decode(sound)
+        except Exception as exc:
+            logger.exception("could not decode %s", sound.clip)
+            wx.CallAfter(self._say_silent, asked, exc)
+        else:
+            wx.CallAfter(self._hear, asked, wav)
+
+    def _hear(self, asked: int, wav: bytes) -> None:
+        if self and asked == self._asked:  # You may have gone on to another.
+            try:
+                sounds.play(wav)
+            except OSError as exc:
+                self._say_silent(asked, exc)
+
+    def _say_silent(self, asked: int, why: Exception) -> None:
+        if self and asked == self._asked:
+            text = f"StoneReader couldn't play this sound: {why}"
+            wx.MessageBox(text, _TITLE, parent=self)
+
+    def _on_destroy(self, event: wx.WindowDestroyEvent) -> None:
+        # A window goes without being closed when the one it's from does.
+        event.Skip()
+        self._closed.set()
+        sounds.stop()
+
+
+def _open(frame: wx.Frame, back: wx.Notebook | wx.Panel) -> None:
+    """Show a window, and go back to where you were when it closes."""
+
+    def go_back() -> None:
+        # Windows gives focus back to the window, but not to anything in it.
+        # Another tab may be showing by now.
+        if back:
+            page = back.GetCurrentPage() if isinstance(back, wx.Notebook) else back
+            page.SetFocus()
 
     def on_close(event: wx.CloseEvent) -> None:
-        # Windows gives focus back to the main window, but not to anything in it.
-        # Another tab may be showing by now.
         event.Skip()
-        wx.CallAfter(lambda: tabs and tabs.GetCurrentPage().SetFocus())
+        wx.CallAfter(go_back)
 
-    frame = PageFrame(tabs, page, label)
     frame.Bind(wx.EVT_CLOSE, on_close)
     frame.Show()
 

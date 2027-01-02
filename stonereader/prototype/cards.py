@@ -19,7 +19,7 @@ from hearthstone.enums import GameTag, Zone
 
 from stonereader.models.card import CARD_CLASS_NAMES, card_text, set_name
 from stonereader.prototype.files import write
-from stonereader.prototype.pages import Row
+from stonereader.prototype.pages import Card, Row
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,8 @@ class Cards:
     def __init__(self, cards: list[dict[str, Any]]) -> None:
         self._cards = {card["id"]: card for card in cards}
         self._ids = {card["dbfId"]: card["id"] for card in cards if "dbfId" in card}
-        # This takes a while, so it's done as cards load, not at the first search.
+        # These take a while, so they're done as cards load, not at the first search.
+        self._printed = self._find_printed()
         self._playable = self._find_playable()
 
     def __bool__(self) -> bool:
@@ -63,6 +64,31 @@ class Cards:
         name = card.get("name", "unknown card")
         # A golden Battlegrounds minion shares its name with the normal one.
         return f"Golden {name}" if "battlegroundsNormalDbfId" in card else name
+
+    def about(self, *card_ids: str) -> tuple[Card, ...]:
+        """Return each different card for a row, leaving out any without an id."""
+        found = []
+        for card_id in filter(None, card_ids):
+            card = self._cards.get(card_id, {})
+            # Most reprints and every golden minion sound like the one they copy.
+            alike = self._printed.get((card.get("name"), card.get("type")), [])
+            ids = tuple(dict.fromkeys([card_id, *alike]))
+            found.append(Card(self.name(card_id), ids))
+        return tuple(dict.fromkeys(found))
+
+    def _find_printed(self) -> dict[tuple[str | None, str | None], list[str]]:
+        """Return every id each card has, by its name and type.
+
+        Those you can collect are first. The rest can be a token or a boss that
+        only shares its name.
+        """
+        printed: dict[tuple[str | None, str | None], list[str]] = {}
+        cards = self._cards.items()
+        for card_id, card in sorted(cards, key=lambda c: not c[1].get("collectible")):
+            if "name" in card:
+                key = card["name"], card.get("type")
+                printed.setdefault(key, []).append(card_id)
+        return printed
 
     def class_name(self, card_id: str) -> str:
         """Return a hero's class, such as "Death Knight"."""
@@ -115,7 +141,8 @@ class Cards:
             name = _spelled(self.name(cards[0]["id"])).split()
             starts = "".join(f" {''.join(name[n:])}" for n in range(len(name)))
             everything = f" {_spelled(f'{line} {belongs}')}"
-            row = Row(line, "\n".join(details))
+            about = self.about(cards[0]["id"])
+            row = Row(line, "\n".join(details), cards=about)
             cost = self.cost(cards[0]["id"])
             fits = _fits(cards[0], cost)
             order = inf if cost is None else cost
