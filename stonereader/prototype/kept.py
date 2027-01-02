@@ -36,7 +36,7 @@ class Kept:
             found = old_app(
                 self._home, "SELECT name, deckstring FROM decks ORDER BY id"
             )
-            return [Deck(name, code, number="") for name, code in found]
+            return [Deck(name, _padded(code), number="") for name, code in found]
         if not isinstance(saved, list):
             raise ValueError("decks.json isn't a list")
         return [_saved(each) for each in saved]
@@ -62,22 +62,29 @@ class Kept:
         write(self._path, json.dumps(saved, indent=1).encode())
 
 
+def _padded(code: str) -> str:
+    """Return a code with as many "=" as it should end in, so it's only kept once."""
+    code = code.rstrip("=")
+    return code + "=" * (-len(code) % 4)
+
+
 def _saved(each: Any) -> Deck:
     match each:
         case {"name": str(name), "code": str(code)}:
-            return Deck(name, code, number="")
+            return Deck(name, _padded(code), number="")
     raise ValueError("decks.json has something that isn't a deck")
 
 
 def find_deck(text: str) -> Deck | None:
     """Find a deck's code in a text, and the name Hearthstone puts above it."""
     for found in _CODE.finditer(text):
+        code = _padded(found[0])
         try:
-            parsed = deckstrings.Deck.from_deckstring(found[0])
+            parsed = deckstrings.Deck.from_deckstring(code)
         except Exception:  # It tells a code that's cut short in many ways.
             continue
         if parsed.heroes and parsed.cards:
-            name = _NAME.search(text)
-            fallback = f"Copied {day(datetime.now())}"
-            return Deck(name[1] if name else fallback, found[0], number="")
+            names = _NAME.findall(text[: found.start()])
+            name = names[-1] if names else f"Copied {day(datetime.now())}"
+            return Deck(name, code, number="")
     return None

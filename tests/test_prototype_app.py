@@ -115,6 +115,14 @@ from stonereader.prototype import __main__, window
 clipboard = Path(sys.argv[1])
 window._copied = lambda: clipboard.read_text()
 window._copy = lambda text: clipboard.write_text(text) > 0
+ask = wx.MessageBox
+
+def note(text, *how):
+    with open(clipboard.with_name("asked.txt"), "a") as asked:
+        print(text, file=asked)
+    return ask(text, *how)
+
+wx.MessageBox = note
 __main__.main()
 """
 
@@ -302,9 +310,16 @@ def _copy_and_paste_decks(session: Path, app: App) -> None:
     assert not any(heard.startswith("All decks") for heard in app.heard)
     app.press(ord("C"), CTRL)
     _wait_until(lambda: clipboard.read_text() == f"### Shared\n{shared}")
+    # Removed from the button, you're on the deck that's read out.
+    app.press(TAB)
+    app.wait_for("&Open")
     app.press(DELETE)
     app.wait_for("&No")
     app.press_alt("y")
+    app.wait_for("Odyn, Wild Warrior")
+    app.press(TAB)
+    app.wait_for("&Open")
+    app.press(TAB, SHIFT)
     app.wait_for("Odyn, Wild Warrior")
     app.press(ord("C"), CTRL)
     _wait_until(lambda: clipboard.read_text() == f"### Odyn\n{odyn}")
@@ -313,6 +328,13 @@ def _copy_and_paste_decks(session: Path, app: App) -> None:
     app.wait_for("OK")
     app.press(ENTER)
     app.wait_for("Odyn, Wild Warrior")
+    # Kept as well, it isn't the only copy.
+    app.press(ord("V"), CTRL)
+    app.wait_for("Odyn, Wild Warrior, kept in StoneReader")
+    app.press(DELETE)
+    app.wait_for("&No")
+    app.press_alt("y")
+    app.wait_for("Odyn, Wild Warrior, 1 win")
 
 
 def test_a_deck_can_be_copied_pasted_and_removed(tmp_path: Path) -> None:
@@ -321,6 +343,12 @@ def test_a_deck_can_be_copied_pasted_and_removed(tmp_path: Path) -> None:
     clipboard.write_text(f"### Shared\n# Class: Warrior\n{code}\n")
 
     run(tmp_path, _copy_and_paste_decks, ("-c", _WITH_A_CLIPBOARD, str(clipboard)))
+
+    assert (tmp_path / "asked.txt").read_text().splitlines() == [
+        "Remove Shared? StoneReader has no other copy.",
+        "You can remove decks you kept and games you opened from a file.",
+        "Remove Odyn?",
+    ]
 
 
 def _open_what_a_record_counts(_session: Path, app: App) -> None:

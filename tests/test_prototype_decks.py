@@ -322,6 +322,33 @@ def test_a_code_without_a_name_is_named_for_when_you_copied_it() -> None:
     assert name == f"Copied {datetime.now():%B} {datetime.now().day}"
 
 
+def test_only_the_heading_just_above_a_code_names_the_deck() -> None:
+    text = f"### My guide\n### Burn Mage\n# Class: Mage\n{CODE}\n### How to play"
+
+    assert copied(text).name == "Burn Mage"
+    assert copied(f"{CODE}\n### How to play").name.startswith("Copied ")
+
+
+def test_a_code_is_the_same_however_many_equals_signs_it_ends_in(
+    tmp_path: Path,
+) -> None:
+    assert CODE.endswith("A=")
+    # One was kept before this was known.
+    saved = json.dumps([{"name": "Burn Mage", "code": f"{CODE}="}])
+    (tmp_path / "decks.json").write_text(saved)
+
+    for code in (CODE, CODE[:-1], f"{CODE}=="):
+        assert Kept(tmp_path).add(copied(code)).name == "Burn Mage"
+
+    assert len(kept(tmp_path)) == 1
+
+
+def test_a_kept_deck_that_cant_be_read_says_its_kept(tmp_path: Path) -> None:
+    (tmp_path / "decks.json").write_text('[{"name": "Odd", "code": "AAEB"}]')
+
+    assert kept(tmp_path) == ["Odd, unreadable, kept in StoneReader"]
+
+
 NO_CARDS = write_deckstring([], [1], FormatType.FT_WILD)
 
 

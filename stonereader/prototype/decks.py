@@ -91,7 +91,7 @@ def _read_or_explain(
     except Exception as exc:
         logger.exception("could not read the deck %s", deck.name)
         text = f"StoneReader could not read this deck: {exc!r}"
-        page = notice(text, f"{deck.name}, unreadable")
+        page = notice(text, ", ".join([deck.name, "unreadable", *about]))
     return DeckPage(page.title, page.rows, deck, is_kept)
 
 

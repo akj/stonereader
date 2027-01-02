@@ -301,6 +301,11 @@ class _Pages(_Choices):
     def has(self, page: Page) -> bool:
         return page in self._pages
 
+    def has_another(self, page: DeckPage) -> bool:
+        """Return whether the same deck is listed twice, whatever it's called."""
+        decks = (each.deck for each in self._pages if isinstance(each, DeckPage))
+        return sum(deck.code == page.deck.code for deck in decks) > 1
+
     def replace(self, page: Page, new: Page) -> None:
         """Put a page where another is."""
         row = self._pages.index(page)
@@ -595,13 +600,13 @@ class MainFrame(wx.Frame):
         tab = self.decks if self._tabs.GetCurrentPage() is self.decks else self.games
         match tab.selected:
             case DeckPage(is_kept=True) as page:
-                question = f"Remove {page.deck.name}? StoneReader has no other copy."
+                question = f"Remove {page.deck.name}?"
+                if not self.decks.has_another(page):
+                    question += " StoneReader has no other copy."
             case GamePage(file=Path()) as page:
                 question = "Remove this game? StoneReader deletes its copy of the file."
             case _:
-                _say(
-                    "You can remove decks you pasted and games you opened from a file."
-                )
+                _say("You can remove decks you kept and games you opened from a file.")
                 return
         if self.library is None or not _asks(question):
             return
@@ -615,6 +620,7 @@ class MainFrame(wx.Frame):
             _say(f"StoneReader could not remove this: {exc}")
         else:
             tab.remove(page)
+            tab.list.SetFocus()  # So you're on the row you hear, even from the button.
             if tab is self.games:
                 self._update_record()
 
