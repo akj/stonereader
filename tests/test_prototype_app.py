@@ -147,7 +147,8 @@ def _filter_cards(session: Path, app: App) -> None:
     app.press(TAB)
     app.wait_for("&Class: Any class")
     app.press(DOWN)
-    # Tab only gets here if the focus stayed on the classes.
+    # The cards below change, but the focus stays, and nothing says otherwise.
+    app.stays_quiet()
     app.press(TAB)
     app.wait_for("&Mana cost: Any cost")
     app.press(TAB)
@@ -159,6 +160,9 @@ def _filter_cards(session: Path, app: App) -> None:
     app.type("3")
     app.press(TAB)
     app.wait_for("Chillfallen Baron, 3 mana")
+    # It starts at the first, so Down goes to the second.
+    app.press(DOWN)
+    app.wait_for("Glacial Advance, 3 mana")
     app.press(TAB, SHIFT)
     app.wait_for("&Mana cost: 3 mana")
     app.type("0")

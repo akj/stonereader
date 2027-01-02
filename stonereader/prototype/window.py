@@ -44,13 +44,18 @@ class _List(wx.ListBox):
     def __init__(self, parent: wx.Window, rows: list[str]) -> None:
         super().__init__(parent, choices=rows, style=wx.LB_SINGLE)
         self.Bind(wx.EVT_KEY_DOWN, self._on_key)
+        self.Bind(wx.EVT_SET_FOCUS, self._on_focus)
 
     def show(self, rows: list[str]) -> None:
-        """Replace the rows and start at the first."""
+        """Replace the rows and start at the first.
+
+        Selecting a row tells the screen reader that the focus went there. If you
+        are somewhere else, that waits until you come here.
+        """
         # Otherwise it draws again for each row, and 2,000 take half a second.
         self.Freeze()
         self.Set(rows)
-        if rows:
+        if rows and self.HasFocus():
             self.SetSelection(0)
         self.Thaw()
 
@@ -58,6 +63,11 @@ class _List(wx.ListBox):
         self.Freeze()
         self.SetSelection(row)
         self.Thaw()
+
+    def _on_focus(self, event: wx.FocusEvent) -> None:
+        if self.GetSelection() == wx.NOT_FOUND and self.GetCount():
+            self.select(0)
+        event.Skip()
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         self.Freeze()
@@ -108,9 +118,8 @@ class _Rows:
             row += step
 
     def _show_details(self) -> None:
-        row = self.list.GetSelection()
-        details = "" if row == wx.NOT_FOUND else self._rows[row].details
-        self.details.ChangeValue(details)
+        row = max(0, self.list.GetSelection())  # None yet means the first.
+        self.details.ChangeValue(self._rows[row].details if self._rows else "")
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         steps: dict[int, int] = {wx.WXK_PAGEDOWN: 1, wx.WXK_PAGEUP: -1}
@@ -165,8 +174,8 @@ class _Pages(wx.Panel):
             self.list.Append(titles)
 
     def open_selected(self) -> None:
-        row = self.list.GetSelection()
-        if 0 <= row < len(self._pages):
+        row = max(0, self.list.GetSelection())  # None yet means the first.
+        if row < len(self._pages):
             _open(self._pages[row], self._rows_label, self._tabs)
 
 
@@ -224,8 +233,9 @@ class _Search(wx.Panel):
             self._look_up()
 
     def _look_up(self) -> None:
-        self._is_waiting = not self._cards
-        self._found.show(self._find(*self._sought()))
+        sought = self._sought()
+        self._is_waiting = any(sought) and not self._cards
+        self._found.show(self._find(*sought))
 
     def _sought(self) -> tuple[str, str, str]:
         """Return the words, class and cost to look for, each "" if it's any."""

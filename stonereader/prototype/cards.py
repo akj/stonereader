@@ -26,6 +26,13 @@ CARDS_URL = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json"
 CACHE_PATH = Path.home() / ".stonereader" / "cards.json"
 _MAX_AGE_SECONDS = 24 * 60 * 60
 _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
+# The facts about a card that are used here, and what each should be.
+_FACTS = {
+    **dict.fromkeys(("id", "name", "type", "set", "text", "flavor", "rarity"), str),
+    **dict.fromkeys(("cardClass", "spellSchool"), str),
+    **dict.fromkeys(("cost", "attack", "health", "durability", "techLevel"), int),
+    **dict.fromkeys(("classes", "races"), list),
+}
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
@@ -247,13 +254,17 @@ def _cached(path: Path) -> list[dict[str, Any]]:
     try:
         cards = json.loads(path.read_bytes())
         # Keep whatever is still a card, if the file was ever damaged.
-        return [
-            card
-            for card in cards
-            if isinstance(card, dict) and isinstance(card.get("id"), str)
-        ]
+        return [card for card in cards if _is_card(card)]
     except (FileNotFoundError, TypeError, ValueError):
         return []
+
+
+def _is_card(card: Any) -> bool:
+    return (
+        isinstance(card, dict)
+        and "id" in card
+        and all(isinstance(card[fact], _FACTS[fact]) for fact in _FACTS.keys() & card)
+    )
 
 
 def _download(path: Path) -> None:

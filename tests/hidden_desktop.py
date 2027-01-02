@@ -162,6 +162,13 @@ class App:
                     return text
         raise AssertionError(f"never heard {start!r}, only {self.heard}")
 
+    def stays_quiet(self, seconds: float = 0.5) -> None:
+        """Check that nothing says it has the focus now."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            self._pump()
+        assert self.heard == []
+
     def _focus(self) -> int:
         """Return the window that has the focus, which not every event is from."""
         thread = _ThreadInfo(cbSize=ctypes.sizeof(_ThreadInfo))
