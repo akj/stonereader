@@ -56,7 +56,8 @@ def test_without_a_file_only_the_logs_it_reads_are_turned_on(path: Path) -> None
         THEIRS,
         b'[Decks]\nfileprinting=1\n[Power]\nFILEPRINTING = ON\nverbose = "True"',
         # Hearthstone goes by the last of these.
-        b"[Power]\nFilePrinting=1\nVerbose=1\n[Decks]\nX=1\n[Decks]\nFilePrinting=1",
+        b"[Power]\nFilePrinting=0\nVerbose=1\n[Decks]\nX=1\n[Power]\nFilePrinting=1\n"
+        b"[Decks]\nFilePrinting=1",
         NEW.decode().encode("utf-16"),
     ],
 )
@@ -96,6 +97,12 @@ def test_a_file_that_is_right_is_not_touched(path: Path, right: bytes) -> None:
             id="a second value",
         ),
         pytest.param(
+            # Hearthstone takes off one pair.
+            b'[Power]\nFilePrinting="true\nVerbose=""true""\n[Decks]\nFilePrinting=1"\n',
+            b"[Power]\nFilePrinting= True\nVerbose= True\n[Decks]\nFilePrinting= True\n",
+            id="odd quotes",
+        ),
+        pytest.param(
             # Hearthstone takes these for other sections, and that one for a comment.
             b"[power]\nFilePrinting=0\n[ Decks ]\n;[Power]\n",
             b"[power]\nFilePrinting=0\n[ Decks ]\n;[Power]\n\n"
@@ -132,16 +139,25 @@ def test_everything_that_is_not_about_these_logs_stays(
     assert not turn_on(path)
 
 
-@pytest.mark.parametrize("config", [b"[Zone]\n", "[Zone]".encode("utf-16")[:-1]])
-def test_a_file_it_cannot_change_stays_whole(path: Path, config: bytes) -> None:
-    _write(path, config)
+def test_damaged_utf_16_is_an_error_and_stays_as_it_is(path: Path) -> None:
+    damaged = "[Zone]".encode("utf-16")[:-1]
+    _write(path, damaged)
+
+    with pytest.raises(UnicodeDecodeError):
+        turn_on(path)
+
+    assert path.read_bytes() == damaged
+
+
+def test_a_file_it_cannot_change_stays_whole(path: Path) -> None:
+    _write(path, b"[Zone]\n")
     path.chmod(S_IREAD)
     try:
-        with pytest.raises((PermissionError, UnicodeDecodeError)):
+        with pytest.raises(PermissionError):
             turn_on(path)
     finally:
         path.chmod(S_IWRITE)
-    assert path.read_bytes() == config
+    assert path.read_bytes() == b"[Zone]\n"
     assert [each.name for each in path.parent.iterdir()] == ["log.config"]
 
 

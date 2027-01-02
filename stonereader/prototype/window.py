@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 _user32, _kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
 _TITLE = "StoneReader"
+# What the main window is known by, as its title can change.
+_MARK = "StoneReader's main window"
 NOT_READY = "StoneReader isn't ready yet"
 _MARGIN = 8
 _BUSY = "Another program is using the clipboard. Try again."
@@ -435,6 +437,7 @@ class MainFrame(wx.Frame):
         self, load: Callable[[], Library], settings: Callable[[], None]
     ) -> None:
         super().__init__(None, title=_TITLE, size=wx.Size(900, 600))
+        _user32.SetPropW(self.GetHandle(), _MARK, 1)
         # What the last load found, for the keys that work in other programs.
         self.library: Library | None = None
         self._load = load
@@ -443,8 +446,6 @@ class MainFrame(wx.Frame):
         # What a hotkey opened last, and the window you were in before.
         self._in_front: wx.Frame | None = None
         self._came_from = 0
-        # Says that there's a newer version, once that's known.
-        self._news: Page | None = None
         # As it's in the Decks tab, where it goes when your record changes.
         self._all_decks = Page("All decks", [])
         self._tabs = wx.Notebook(self)
@@ -496,7 +497,7 @@ class MainFrame(wx.Frame):
         self._update_item = menu.MenuItems[-1]
 
     def look_for_update(self) -> None:
-        """List a newer version above your games, if there is one. Else say nothing."""
+        """Have the title say so if there's a newer version. Else say nothing."""
         threading.Thread(target=self._find_update, daemon=True).start()
 
     def _check_for_updates(self) -> None:
@@ -517,35 +518,31 @@ class MainFrame(wx.Frame):
         self._update_item.Enable(not doing)
 
     def _find_update(self, is_asked: bool = False) -> None:
-        update, answer = None, f"You have the newest StoneReader, {__version__}."
         try:
             update = updates.find()
         except Exception as exc:  # A dropped connection has many names.
             logger.warning("could not check for updates: %r", exc)
-            answer = f"StoneReader couldn't check for updates: {exc}"
-        wx.CallAfter(self._show_update, update, answer if is_asked else "")
+            if is_asked:
+                text = f"StoneReader couldn't check for updates: {exc}"
+                wx.CallAfter(self._answer, text)
+        else:
+            wx.CallAfter(self._show_update, update, is_asked)
 
-    def _show_update(self, update: Update | None, answer: str) -> None:
-        """List an update. If you asked, offer it, or answer that there's none."""
+    def _show_update(self, update: Update | None, is_asked: bool) -> None:
+        """Say what was found in the title. If you asked, offer it or answer too.
+
+        A screen reader says the title each time you come to the window, but not when
+        it changes.
+        """
         if not self:
             return
-        if answer:
+        news = f", version {update.version} is available" if update else ""
+        self.SetTitle(_TITLE + news)
+        if is_asked and update:
             self._show_busy()
-        if update:
-            self._news = notice(
-                f"StoneReader {update.version} is available. To install it, choose "
-                "Check for updates in the Help menu"
-            )
-            self._show_news()
-        if update and answer:
             self._offer(update)
-        elif answer:
-            _say(answer)
-
-    def _show_news(self) -> None:
-        # While the list only says it's loading, that stays.
-        if self._news and not (self.games.is_waiting or self.games.has(self._news)):
-            self.games.add(self._news)
+        elif is_asked:
+            self._answer(f"You have the newest StoneReader, {__version__}.")
 
     def _offer(self, update: Update) -> None:
         question = (
@@ -563,7 +560,7 @@ class MainFrame(wx.Frame):
             installer = updates.download(update)
         except Exception as exc:
             logger.exception("could not download an update")
-            wx.CallAfter(self._say_not_updated, exc)
+            wx.CallAfter(self._answer, f"StoneReader couldn't update itself: {exc}")
         else:
             wx.CallAfter(self._install, installer)
 
@@ -578,14 +575,15 @@ class MainFrame(wx.Frame):
             updates.install(installer)
         except OSError as exc:
             logger.exception("could not start an installer")
-            self._say_not_updated(exc)
+            self._answer(f"StoneReader couldn't update itself: {exc}")
         else:
             self.Close(force=True)
 
-    def _say_not_updated(self, why: Exception) -> None:
+    def _answer(self, text: str) -> None:
+        """Say how it ended, and offer to check again."""
         if self:
             self._show_busy()
-            _say(f"StoneReader couldn't update itself: {why}")
+            _say(text)
 
     def look_up(self) -> str | Page | Search:
         """Return the card or deck you copied, or an empty search for anything else."""
@@ -845,7 +843,6 @@ class MainFrame(wx.Frame):
         """Correct your record, and say so when the other tabs never got anything."""
         if self and loading == self._loading:
             self._update_record()
-            self._show_news()
             if self.decks.is_waiting:
                 self.decks.say("The decks couldn't be loaded")
             self.cards.give_up()
@@ -1073,7 +1070,11 @@ def _has_dialog(main: wx.Window) -> bool:
 
 def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
-    if not _go_to(_user32.FindWindowW(None, _TITLE)):
+    window = 0
+    while window := _user32.FindWindowExW(None, window or None, None, None):
+        if _user32.GetPropW(window, _MARK):
+            break
+    if not _go_to(window):
         _say("StoneReader is already open.")
 
 

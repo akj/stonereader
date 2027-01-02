@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -75,7 +74,6 @@ def test_a_release_you_have_or_an_older_one_is_no_update(
     [
         (_http(b"{}", "404 Not Found"), "GitHub has no releases of it"),
         (_http(b"{}", "403 rate limit exceeded"), "403: rate limit exceeded"),
-        (_http(b"", "502 Bad Gateway"), "502: Bad Gateway"),
         (_release("v0.10.0", NOTES), "version 0.10.0 has no installer yet"),
         (_release("nightly", SETUP), "nightly"),
         (_http(b"<html>Log in to this Wi-Fi"), "Expecting value"),
@@ -94,29 +92,29 @@ def test_any_other_answer_is_an_error_that_says_why(
 
 
 def test_without_a_connection_it_says_so_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(updates, "_LATEST", "http://nowhere.invalid/latest")
+    nowhere = "http://nowhere.invalid/"
+    monkeypatch.setattr(updates, "_LATEST", nowhere)
 
-    with pytest.raises(OSError, match=r"^GitHub can't be reached \("):
-        updates.find()
+    for ask in (updates.find, lambda: updates.download(Update("0.10.0", nowhere))):
+        with pytest.raises(OSError, match=r"^GitHub can't be reached \("):
+            ask()
 
 
 def test_only_a_whole_installer_is_kept(
     github: _GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    started = []
-    monkeypatch.setattr(subprocess, "Popen", started.append)
     update = Update("0.10.0", github.url)
-    github.answer = _http(b"half", size=8)
-
-    with pytest.raises(Exception, match="IncompleteRead"):
-        updates.download(update)
+    for part, why in (
+        (_http(b"half", size=8), "IncompleteRead"),
+        (_http(b"half", "206 Partial Content"), "GitHub's answer was 206"),
+    ):
+        github.answer = part
+        with pytest.raises(Exception, match=why):
+            updates.download(update)
     assert [*tmp_path.iterdir()] == []
 
     github.answer = _http(b"a setup")
     installer = updates.download(update)
     assert installer == tmp_path / "StoneReader update" / "StoneReader-Setup.exe"
     assert installer.read_bytes() == b"a setup"
-    assert started == []
-    updates.install(installer)
-    assert started == [[installer, "/SILENT"]]

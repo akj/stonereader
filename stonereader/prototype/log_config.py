@@ -7,6 +7,7 @@ trackers use the same file, so every line that isn't about these logs stays as i
 
 from __future__ import annotations
 
+import re
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from io import StringIO
 from pathlib import Path
@@ -15,7 +16,8 @@ from stonereader.prototype.files import write
 
 # The plays in Power.log only come with Verbose.
 _KEYS = {"Power": ("FilePrinting", "Verbose"), "Decks": ("FilePrinting",)}
-_ON = ("true", "1", "on")
+# Hearthstone takes off one pair of quotes, straight or curly.
+_ON = re.compile(r'(["“”])?\s*(true|1|on)\s*(?(1)["“”])', re.IGNORECASE)
 
 
 def turn_on(path: Path) -> bool:
@@ -40,23 +42,25 @@ def _turned_on(text: str) -> str:
     newline = "\n" if "\n" in text and "\r\n" not in text else "\r\n"
     lines: list[str] = []
     headers: dict[str, int] = {}
-    found: set[tuple[str, str]] = set()
+    last: dict[tuple[str, str], int] = {}
     section = ""
     for line in StringIO(text, newline=""):
         bare = line.strip("\ufeff \t\r\n")
         if bare.startswith("[") and bare.endswith("]"):
             section = bare[1:-1]
             headers[section] = len(lines)
-        name, equals, value = line.partition("=")
+        name, equals, _value = line.partition("=")
         for key in _KEYS.get(section, ()):
             if equals and name.strip().lower() == key.lower():
-                found.add((section, key))
-                if value.strip().strip('"').lower() not in _ON:
-                    line = f"{name}= True{newline}"
+                last[section, key] = len(lines)
         lines.append(line)
+    for at in last.values():
+        name, _equals, value = lines[at].partition("=")
+        if not _ON.fullmatch(value.strip()):
+            lines[at] = f"{name}= True{newline}"
     for section, keys in _KEYS.items():
         missing = [
-            f"{key} = True{newline}" for key in keys if (section, key) not in found
+            f"{key} = True{newline}" for key in keys if (section, key) not in last
         ]
         if missing and section in headers:
             header = lines[headers[section]].rstrip("\r\n")

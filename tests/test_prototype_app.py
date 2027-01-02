@@ -1442,38 +1442,60 @@ def test_hearthstones_logs_are_turned_on_and_it_says_so(tmp_path: Path) -> None:
     start(tmp_path, _find_logs_on)
 
 
-# The app as if it were installed, unless the file "source" is there. What GitHub has is
-# in release.json and setup. It doesn't answer while the file "slow" is there. What was
-# fetched, started and asked is written down, and "ended" is there once the app is over.
+# The app as if version 1.2.3 were installed, unless the file "source" is there. What
+# GitHub has is in release.json and setup. It doesn't answer while the file "slow" is
+# there. What was fetched, started and asked is written down, and "ended" is there once
+# the app is over. With the file "again", it's started again, and writes down the title of
+# the window that should come forward.
 _INSTALLED = """
 import atexit
+import ctypes
 import io
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 import wx
-from stonereader.prototype import __main__, updates
+from stonereader.prototype import __main__, updates, window
 
 folder = Path(sys.argv[1])
 if not (folder / "source").exists():
     # Only there, as other packages would look for what PyInstaller packed.
     updates.sys = SimpleNamespace(frozen=True)
-show = wx.MessageBox
+updates.__version__ = window.__version__ = "1.2.3"
+show, real = wx.MessageBox, window._user32
 
 def note(what, text):
     with open(folder / what, "a") as file:
         print(text, file=file)
+
+class Windows:
+    def __getattr__(self, name):
+        return getattr(real, name)
+    def SetForegroundWindow(self, window):
+        title = ctypes.create_unicode_buffer(100)
+        real.GetWindowTextW(window, title, 100)
+        note("front.txt", title.value)
+        return True
+
+def start_again():
+    while not (folder / "again").exists():
+        time.sleep(0.05)
+    window.show_running()
+
+class Answer(io.BytesIO):
+    status = 200
 
 def fetch(url, timeout):
     name = "release.json" if url.endswith("/akj/stonereader/releases/latest") else url
     note("fetched.txt", name)
     while (folder / "slow").exists():
         time.sleep(0.05)
-    return io.BytesIO((folder / name).read_bytes())
+    return Answer((folder / name).read_bytes())
 
 def tell(text, *how, **more):
     note("asked.txt", text)
@@ -1488,6 +1510,8 @@ tempfile.tempdir = str(folder)
 urllib.request.urlopen = fetch
 subprocess.Popen = begin
 wx.MessageBox = tell
+window._user32 = Windows()
+threading.Thread(target=start_again, daemon=True).start()
 atexit.register((folder / "ended").touch)
 __main__.main()
 """
@@ -1516,19 +1540,23 @@ def _update(session: Path, app: App) -> None:
     _wait_until(lambda: _fetched(folder) == ["release.json"])
     assert app.rows() == 1
     app.heard.clear()
+    assert app.title() == "StoneReader"
     (folder / "slow").unlink()
-    _wait_until(lambda: app.rows() == 2)
+    # A screen reader says this whenever you come to the window, and not before.
+    title = "StoneReader, version 99.0.0 is available"
+    _wait_until(lambda: app.title() == title)
     app.stays_quiet()
-    app.press(UP)
-    app.wait_for("StoneReader 99.0.0 is available. To install it, choose Check for")
-    app.press(F5)
-    _wait_until(lambda: app.rows() == 2)
+    assert app.rows() == 1
+    # Starting StoneReader again still finds it.
+    front = folder / "front.txt"
+    (folder / "again").touch()
+    _wait_until(front.exists)
+    _wait_until(lambda: front.read_text() == f"{title}\n")
     # Enter alone is no.
     _check_for_updates(app)
     app.wait_for("&No")
     app.press(ENTER)
-    app.wait_for("")
-    _wait_until(lambda: app.rows() == 2)
+    app.wait_for("Won against Death Knight")
     # There's nothing to download at first, and then it can't be started.
     for problem in range(2):
         _check_for_updates(app)
@@ -1557,7 +1585,7 @@ def _update(session: Path, app: App) -> None:
     _wait_until((folder / "ended").exists)
 
 
-def test_an_update_is_listed_quietly_and_installed_only_if_you_say_yes(
+def test_an_update_is_in_the_title_and_installed_only_if_you_say_yes(
     tmp_path: Path,
 ) -> None:
     _release(tmp_path, "99.0.0")
@@ -1569,7 +1597,7 @@ def test_an_update_is_listed_quietly_and_installed_only_if_you_say_yes(
     assert (tmp_path / "started.txt").read_text() == "the newest /SILENT\n"
     asked = (tmp_path / "asked.txt").read_text().splitlines()
     question = (
-        "StoneReader 99.0.0 is available. You have 0.1.0. Download and install it? "
+        "StoneReader 99.0.0 is available. You have 1.2.3. Download and install it? "
         "That can take a few minutes. StoneReader then closes, and opens again once "
         "the new version is installed."
     )
@@ -1582,34 +1610,48 @@ def test_an_update_is_listed_quietly_and_installed_only_if_you_say_yes(
     ]
 
 
-def _ask_in_vain(session: Path, app: App) -> None:
+def _ask_again(session: Path, app: App) -> None:
     folder = session.parents[2]
+    release = folder / "release.json"
+
+    def ask(button: str) -> str:
+        _check_for_updates(app)
+        app.wait_for(button)
+        app.press(ENTER)
+        app.wait_for("Won against Death Knight")
+        return app.title()
+
     app.wait_for("Won against Death Knight")
     _wait_until(lambda: _fetched(folder) == ["release.json"])
     app.heard.clear()
     app.stays_quiet()
-    assert app.rows() == 1
-    for version in ("0.1.0", "0.0.9"):
-        _check_for_updates(app)
-        app.wait_for("OK")
-        app.press(ENTER)
-        app.wait_for("Won against Death Knight")
+    assert ask("OK") == "StoneReader"
+    for version in ("98.0.0", "99.0.0"):
         _release(folder, version)
+        assert ask("&No") == f"StoneReader, version {version} is available"
+    # Not knowing changes nothing.
+    release.unlink()
+    assert ask("OK") == "StoneReader, version 99.0.0 is available"
+    _release(folder, "1.2.3")
+    assert ask("OK") == "StoneReader"
     assert app.rows() == 1
 
 
-def test_without_an_update_it_only_says_so_if_you_ask(tmp_path: Path) -> None:
-    run(tmp_path, _ask_in_vain, ("-c", _INSTALLED, str(tmp_path)))
+def test_the_title_says_what_was_last_found_and_asking_always_answers(
+    tmp_path: Path,
+) -> None:
+    run(tmp_path, _ask_again, ("-c", _INSTALLED, str(tmp_path)))
 
-    failed, newest = (tmp_path / "asked.txt").read_text().splitlines()
-    assert failed.startswith("StoneReader couldn't check for updates: [Errno 2]")
-    assert newest == "You have the newest StoneReader, 0.1.0."
+    asked = (tmp_path / "asked.txt").read_text().splitlines()
+    assert len(asked) == 5
+    for failed in (asked[0], asked[3]):
+        assert failed.startswith("StoneReader couldn't check for updates: [Errno 2]")
+    assert asked[4] == "You have the newest StoneReader, 1.2.3."
 
 
 def _close_while_downloading(session: Path, app: App) -> None:
     folder = session.parents[2]
-    app.wait_for("")
-    _wait_until(lambda: app.rows() == 2)
+    app.wait_for("Won against Death Knight")
     _check_for_updates(app)
     app.wait_for("&No")
     (folder / "slow").touch()

@@ -40,14 +40,11 @@ def find() -> Update | None:
     Anything that keeps this from knowing raises an error, which says what.
     """
     try:
-        with urllib.request.urlopen(_LATEST, timeout=10) as response:
-            release = json.load(response)
+        release = json.loads(_fetch(_LATEST, timeout=10))
     except HTTPError as exc:
         if exc.code == 404:
             raise LookupError("GitHub has no releases of it") from exc
         raise
-    except URLError as exc:
-        raise OSError(f"GitHub can't be reached ({exc.reason})") from exc
     version = release["tag_name"].removeprefix("v")
     if _numbers(version) <= _numbers(str(__version__)):
         return None
@@ -59,8 +56,7 @@ def find() -> Update | None:
 
 def download(update: Update) -> Path:
     """Download the installer. One that breaks off is an error, and isn't kept."""
-    with urllib.request.urlopen(update.installer, timeout=30) as response:
-        installer = response.read()
+    installer = _fetch(update.installer, timeout=30)
     # It's in the same place each time, so that old ones don't pile up.
     path = Path(tempfile.gettempdir(), "StoneReader update", "StoneReader-Setup.exe")
     write(path, installer)
@@ -70,6 +66,18 @@ def download(update: Update) -> Path:
 def install(installer: Path) -> None:
     """Start the installer, which needs StoneReader closed, and starts the new one."""
     subprocess.Popen([installer, "/SILENT"])
+
+
+def _fetch(url: str, timeout: int) -> bytes:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            if response.status != 200:  # Such as 206, for a part of it.
+                raise OSError(f"GitHub's answer was {response.status}, not 200")
+            return response.read()
+    except HTTPError:
+        raise
+    except URLError as exc:
+        raise OSError(f"GitHub can't be reached ({exc.reason})") from exc
 
 
 def _numbers(version: str) -> tuple[int, ...]:
