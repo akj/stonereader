@@ -57,6 +57,9 @@ uv run python -m stonereader.prototype
 - Tab from there to the class and mana cost lists to narrow what you find. With
   nothing typed, they list every card that fits, cheapest first. Battlegrounds
   cards have neither, so choosing one leaves them out.
+- The details box reads a card one fact to a line, in the order Hearthstone Access
+  does: its name, its cost, its runes, and so on. A card you looked up also has its
+  class there.
 - On a card found there, a card in a deck or a play in a game, Control+L opens a
   list of the card's sounds and voice lines, such as Play, Attack and Death. Enter
   plays one. Escape stops it and goes back to the card.

@@ -122,17 +122,19 @@ def opponent_hand(game: LiveGame) -> Page | str:
     deck = len(table.in_zone(False, Zone.DECK))
     size = f"{count(len(hand), 'card')} in hand, {deck} in deck"
     rows = [Row(size, size)]
-    alike: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    # By name, because two printings of one card differ in their details.
+    alike: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     for card in hand:
         card_id = card.card_id or game.shown.get(card.id, "")
-        alike[_held(game, card, card_id)].append(card_id)
-    for (name, how, details), ids in alike.items():
-        number = len(ids)
+        name, how, details = _held(game, card, card_id)
+        alike[name, how].append((details, card_id))
+    for (name, how), held in alike.items():
+        number, (details, card_id) = len(held), held[0]
         text = ", ".join(filter(None, (name, how)))
         if number > 1:
             text = f"{number} {text}" if name else f"{number} cards {text}"
         text = capital(text)
-        rows.append(Row(text, details or text, cards=table.cards.about(ids[0])))
+        rows.append(Row(text, details or text, cards=table.cards.about(card_id)))
     turn = _round(table.game.tag(GameTag.TURN))
     return Page(f"Opponent's hand, turn {turn}", rows)
 
@@ -145,7 +147,7 @@ def _held(game: LiveGame, card: Entity, card_id: str) -> tuple[str, str, str]:
     creator = table.entities.get(card.tag(GameTag.DISPLAYED_CREATOR))
     if how == "added" and creator is not None and creator.card_id:
         how = maker = f"created by {table.name(creator)}"
-        details = table.cards.describe(creator.card_id, creator.tags)
+        details = table.cards.details(creator.card_id, creator.tags)
     if arrival.turn:
         ago = table.game.tag(GameTag.TURN) - arrival.turn
         if ago < 2:
@@ -155,7 +157,7 @@ def _held(game: LiveGame, card: Entity, card_id: str) -> tuple[str, str, str]:
             how = f"{maker}, {since}" if maker else since
     if not card_id:
         return "", how, details
-    return table.cards.name(card_id), how, table.cards.describe(card_id, card.tags)
+    return table.cards.name(card_id), how, table.cards.details(card_id, card.tags)
 
 
 def _round(turn: int) -> int:

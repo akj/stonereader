@@ -196,8 +196,12 @@ def test_details_give_the_card_then_the_table_as_it_stood(tmp_path: Path) -> Non
     row = next(row for row in game.rows if row.text.startswith("You played Sanitize"))
 
     assert row.details.split("\n")[1:] == [
-        "Sanitize, 4 mana, spell. Forged Gain 3 Armor, then deal damage equal to "
-        "your Armor to all minions.",
+        "Sanitize",
+        "4 mana",
+        "Forged Gain 3 Armor, then deal damage equal to your Armor to all minions.",
+        "Spell",
+        "Common",
+        "Titans",
         "",
         "You have 14 health and 5 armor.",
         "0 of 6 mana left.",
@@ -220,13 +224,40 @@ def test_details_give_the_card_then_the_table_as_it_stood(tmp_path: Path) -> Non
         "10 cards in hand, 29 in deck.",
         "",
         "Other cards here:",
-        "Scion of Insight, 2 mana, 2/2, minion. Battlecry: Discover a Blood, Frost "
-        "or Unholy card. Gain Lifesteal, Reborn or Rush based on your choice.",
-        "Chillfallen Baron, 3 mana, 2/2, Undead Draenei minion. "
+        "Scion of Insight",
+        "2 mana",
+        "2 2",
+        "Battlecry: Discover a Blood, Frost or Unholy card. Gain Lifesteal, Reborn "
+        "or Rush based on your choice.",
+        "Minion",
+        "Rare",
+        "Black Empire",
+        "",
+        "Chillfallen Baron",
+        "3 mana",
+        "2 2",
         "Battlecry and Deathrattle: Draw a card.",
-        "Elise the Navigator, 4 mana, 3/5, minion. Battlecry: If your deck started "
-        "with 10 cards of different Costs, craft a custom location.",
-        "Nesting Raptor, 1 mana, 2/1, Beast minion. Rush",
+        "Undead and Draenei",
+        "Minion",
+        "Common",
+        "Core",
+        "",
+        "Elise the Navigator",
+        "4 mana",
+        "3 5",
+        "Battlecry: If your deck started with 10 cards of different Costs, craft a "
+        "custom location.",
+        "Minion",
+        "Legendary",
+        "Lost City",
+        "",
+        "Nesting Raptor",
+        "1 mana",
+        "2 1",
+        "Rush",
+        "Beast",
+        "Minion",
+        "Lost City",
     ]
 
 
@@ -440,15 +471,19 @@ def test_cards_dropped_from_the_data_keep_their_names(
 ) -> None:
     cache = tmp_path / "cards.json"
     cache.write_text(
-        '[{"id": "A", "name": "Wisp"}, {"id": "B", "name": "Before"}]', encoding="utf-8"
+        '[{"id": "A", "name": "Wisp"}, {"id": "B", "name": "Before"},'
+        ' {"id": "C", "name": "Dropped"}]',
+        encoding="utf-8",
     )
     monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
-    answer = _Response(b'[{"id": "B", "name": "After"}]')
+    # A damaged card isn't worth losing the one you have for.
+    new = b'[{"id": "B", "name": "After"}, {"id": "A"}]'
+    answer = _Response(new)
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: answer)
 
     cards = load_cards(cache)
 
-    assert (cards.name("A"), cards.name("B")) == ("Wisp", "After")
+    assert [cards.name(card_id) for card_id in "ABC"] == ["Wisp", "After", "Dropped"]
 
 
 def test_a_damaged_card_is_only_one_unknown_card(tmp_path: Path) -> None:
@@ -461,6 +496,8 @@ def test_a_damaged_card_is_only_one_unknown_card(tmp_path: Path) -> None:
         {**whole, "id": "E", "races": [None], "collectible": True},
         {**whole, "id": "F", "classes": [{}], "collectible": True},
         {**whole, "id": "G", "dbfId": []},
+        {**whole, "id": "I", "armor": True},
+        {**whole, "id": "J", "runeCost": {"frost": None}},
         {"name": "H"},
         "H",
     ]
@@ -469,7 +506,7 @@ def test_a_damaged_card_is_only_one_unknown_card(tmp_path: Path) -> None:
     cards = load_cards(path)
 
     assert cards.name("A") == "Fireball"
-    assert {cards.name(card_id) for card_id in "BCDEFGH"} == {"unknown card"}
+    assert {cards.name(card_id) for card_id in "BCDEFGHIJ"} == {"unknown card"}
 
 
 def test_page_keys_move_by_turn_and_details_follow() -> None:

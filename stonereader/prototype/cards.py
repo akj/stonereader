@@ -10,6 +10,7 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Mapping
+from functools import cache
 from itertools import chain
 from math import inf
 from pathlib import Path
@@ -17,7 +18,12 @@ from typing import Any
 
 from hearthstone.enums import GameTag, Zone
 
-from stonereader.models.card import CARD_CLASS_NAMES, card_text, set_name
+from stonereader.models.card import (
+    CARD_CLASS_NAMES,
+    card_text,
+    race_name,
+    set_name,
+)
 from stonereader.prototype.files import write
 from stonereader.prototype.pages import Card, Row
 
@@ -31,7 +37,7 @@ _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
 _TEXTS = {"id", "name", "type", "set", "text", "flavor", "rarity"}
 _TEXTS |= {"cardClass", "spellSchool", "artist"}
 _NUMBERS = {"dbfId", "cost", "attack", "health", "durability", "techLevel"}
-_NUMBERS |= {"battlegroundsNormalDbfId"}
+_NUMBERS |= {"armor", "heroPowerDbfId", "battlegroundsNormalDbfId"}
 _LISTS = {"classes", "races"}
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
@@ -130,16 +136,21 @@ class Cards:
         word on, every word it can be found by, the filters it fits and its cost.
         """
         # Printings that read the same are one card, from every set they're in.
-        printed: dict[str, list[dict[str, Any]]] = {}
+        printed: dict[tuple[str, ...], list[dict[str, Any]]] = {}
         for card_id, card in self._cards.items():
             if _is_playable(card):
-                printed.setdefault(self.describe(card_id, {}), []).append(card)
+                facts = tuple(self._facts(card_id, {}))
+                printed.setdefault(facts, []).append(card)
         playable = []
-        for line, cards in printed.items():
+        for facts, cards in printed.items():
+            line = self.describe(cards[0]["id"], {})
             belongs = _belongs(cards)
-            details = [line, f"{belongs}."]
-            if flavor := cards[0].get("flavor"):
-                details.append(card_text(flavor, []))
+            # What you find can be from either game, and only one has sets.
+            where = [belongs] if _is_battlegrounds(cards[0]) else _printings(cards)
+            details = [*facts, *filter(None, where)]
+            # One card's flavor text looks like markup, and nothing is left of it.
+            if flavor := card_text(cards[0].get("flavor", ""), []):
+                details.append(flavor)
             name = _spelled(self.name(cards[0]["id"])).split()
             starts = "".join(f" {''.join(name[n:])}" for n in range(len(name)))
             everything = f" {_spelled(f'{line} {belongs}')}"
@@ -160,40 +171,126 @@ class Cards:
         card = self._cards.get(card_id)
         if card is None:
             return "unknown card"
-        parts = [self.name(card_id)]
-        kind = card.get("type", "")
-        costs = "cost" in card and not card.get("hideCost")
-        if card.get("set") == "BATTLEGROUNDS":
-            if "techLevel" in card:
-                parts.append(f"tier {card['techLevel']}")
-            is_timewarped = card.get("battlegroundsTimewarpCard")
-            # Every minion in the tavern costs the same.
-            if costs and (is_timewarped or kind != "MINION"):
-                in_health = tags.get(GameTag.BACON_COSTS_HEALTH_TO_BUY)
-                currency = "health" if in_health else "gold"
-                # In your hand it costs nothing more, so say the usual price.
-                for_sale = tags.get(GameTag.ZONE) == Zone.PLAY
-                price = (
-                    tags.get(GameTag.COST, card["cost"]) if for_sale else card["cost"]
-                )
-                parts.append(f"{price} {'Chronum' if is_timewarped else currency}")
-        elif costs:
-            parts.append(f"{card['cost']} mana")
+        parts = [self.name(card_id), _tier(card), _price(card, tags)]
         if "attack" in card:
-            life = card.get("health", card.get("durability", 0))
-            parts.append(f"{card['attack']}/{life}")
-        kind = kind.removeprefix("BATTLEGROUND_").replace("_", " ").lower()
-        tribes = [race.replace("_", " ").title() for race in card.get("races", [])]
-        # A trinket's school is LESSER_TRINKET or GREATER_TRINKET.
-        school = card.get("spellSchool", "").removesuffix("_TRINKET").title()
-        parts.append(" ".join(filter(None, [*tribes, school, kind])))
-        data = [tags.get(tag) for tag in _SCRIPT_DATA]
-        # A Triple Reward has its tier in the log. Its text here says 0.
-        template = card.get("text", "").replace(
-            "Tier 0", f"Tier {data[0] or 'unknown'}"
-        )
-        text = card_text(template, data)
-        return ", ".join(filter(None, parts)) + "." + (f" {text}" if text else "")
+            parts.append(f"{card['attack']}/{_life(card)}")
+        kind = " ".join(filter(None, [*_tribes(card), _school(card), _kind(card)]))
+        text = _text(card, tags)
+        said = ", ".join(filter(None, [*parts, kind]))
+        return f"{said}." + (f" {text}" if text else "")
+
+    def details(self, card_id: str, tags: Mapping[int, int], copies: int = 0) -> str:
+        """Return a card a fact to a line, as Hearthstone Access reads it."""
+        card = self._cards.get(card_id)
+        if card is None:
+            return "unknown card"
+        rarity, *rest = _printings([card])[:2]
+        size = f"{copies} {'copy' if copies == 1 else 'copies'}" if copies else ""
+        lines = [*self._facts(card_id, tags), rarity, size, *rest]
+        return "\n".join(filter(None, lines))
+
+    def _facts(self, card_id: str, tags: Mapping[int, int]) -> list[str]:
+        """Return what every printing of a card has in common, a fact to a line.
+
+        The order is what a player who uses Hearthstone Access every day hears.
+        """
+        card = self._cards[card_id]
+        kind, text = _first_up(_kind(card)), _text(card, tags)
+        above = [self.name(card_id), _first_up(_tier(card)), _price(card, tags)]
+        above.append(_runes(card))
+        if card.get("type") == "HERO":
+            armor = f"{card['armor']} armor" if "armor" in card else ""
+            lines = [*above, kind, armor, text, *self._hero_power(card)]
+        else:
+            school = _school(card)
+            # "Tavern spell" and "Lesser trinket" are one thing, not two.
+            if _is_battlegrounds(card) and school:
+                kind, school = f"{school} {kind.lower()}", ""
+            tribe = _and(_tribes(card)) or school
+            lines = [*above, _stats(card), text, tribe, kind]
+        return [line for line in lines if line]
+
+    def _hero_power(self, card: dict[str, Any]) -> list[str]:
+        card_id = self.id(card.get("heroPowerDbfId", 0))
+        power = self._cards.get(card_id)
+        if power is None:
+            return []
+        name = f"Hero Power. {self.name(card_id)}"
+        return [name, _price(power, {}), _text(power, {})]
+
+
+def _is_battlegrounds(card: dict[str, Any]) -> bool:
+    return card.get("set") == "BATTLEGROUNDS"
+
+
+def _tier(card: dict[str, Any]) -> str:
+    is_tiered = _is_battlegrounds(card) and "techLevel" in card
+    return f"tier {card['techLevel']}" if is_tiered else ""
+
+
+def _price(card: dict[str, Any], tags: Mapping[int, int]) -> str:
+    """Say what a card costs, unless that varies or goes without saying."""
+    if "cost" not in card or card.get("hideCost"):
+        return ""
+    if not _is_battlegrounds(card):
+        return f"{card['cost']} mana"
+    is_timewarped = card.get("battlegroundsTimewarpCard")
+    # Every minion in the tavern costs the same.
+    if card.get("type") == "MINION" and not is_timewarped:
+        return ""
+    # In your hand it costs nothing more, so say the usual price.
+    for_sale = tags.get(GameTag.ZONE) == Zone.PLAY
+    price = tags.get(GameTag.COST, card["cost"]) if for_sale else card["cost"]
+    if is_timewarped:
+        return f"{price} chronum"
+    in_health = tags.get(GameTag.BACON_COSTS_HEALTH_TO_BUY)
+    return f"{price} {'health' if in_health else 'gold'}"
+
+
+def _runes(card: dict[str, Any]) -> str:
+    runes = card.get("runeCost", {}).items()
+    return ", ".join(f"{number} {rune.title()}" for rune, number in runes if number)
+
+
+def _life(card: dict[str, Any]) -> int:
+    return card.get("health", card.get("durability", 0))
+
+
+def _stats(card: dict[str, Any]) -> str:
+    if card.get("type") == "LOCATION":
+        return f"{_life(card)} durability"
+    return f"{card['attack']} {_life(card)}" if "attack" in card else ""
+
+
+def _text(card: dict[str, Any], tags: Mapping[int, int]) -> str:
+    data = tuple(tags.get(tag) for tag in _SCRIPT_DATA)
+    # A Triple Reward has its tier in the log. Its text here says 0.
+    template = card.get("text", "").replace("Tier 0", f"Tier {data[0] or 'unknown'}")
+    return _filled(template, data)
+
+
+@cache
+def _filled(template: str, data: tuple[int | None, ...]) -> str:
+    """Fill in a card's text, which takes a while for every card there is."""
+    return card_text(template, data)
+
+
+def _tribes(card: dict[str, Any]) -> list[str]:
+    return [race_name(race) for race in card.get("races", [])]
+
+
+def _school(card: dict[str, Any]) -> str:
+    # A trinket's school is LESSER_TRINKET or GREATER_TRINKET.
+    return card.get("spellSchool", "").removesuffix("_TRINKET").title()
+
+
+def _kind(card: dict[str, Any]) -> str:
+    kind = card.get("type", "").removeprefix("BATTLEGROUND_")
+    return kind.replace("_", " ").lower()
+
+
+def _first_up(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _is_reprint(card: dict[str, Any], other: dict[str, Any]) -> bool:
@@ -238,8 +335,21 @@ def _classes(card: dict[str, Any]) -> list[str]:
     return [CARD_CLASS_NAMES.get(each) or "unknown class" for each in classes]
 
 
+def _printings(cards: list[dict[str, Any]]) -> list[str]:
+    """Return the rarity, sets and class of a card's printings, a line each.
+
+    Battlegrounds has none of these. What its data says is left from the card's
+    other game, or only for looks.
+    """
+    if _is_battlegrounds(cards[0]):
+        return ["", "", ""]
+    rarities = [card.get("rarity", "").capitalize() for card in cards]
+    sets = [set_name(card.get("set", ""), short=True) for card in cards]
+    return [_and(rarities), _and(sets), _and(_classes(cards[0]))]
+
+
 def _belongs(cards: list[dict[str, Any]]) -> str:
-    """Say which class, sets and rarity the printings of a card are."""
+    """Say which class, sets and rarity a card can be found by."""
     if cards[0]["set"] == "BATTLEGROUNDS":
         return "Battlegrounds"  # Its minions have a class, but only for looks.
     parts = [
@@ -303,15 +413,18 @@ def _cached(path: Path) -> list[dict[str, Any]]:
 
 def _is_card(card: Any) -> bool:
     """Return whether every fact used here is what it should be."""
-    if not isinstance(card, dict) or "id" not in card:
+    if not isinstance(card, dict) or not {"id", "name"} <= card.keys():
         return False
     lists = [card[fact] for fact in _LISTS & card.keys()]
     texts = [card[fact] for fact in _TEXTS & card.keys()]
     numbers = [card[fact] for fact in _NUMBERS & card.keys()]
+    runes = card.get("runeCost", {})
     return (
         all(isinstance(each, list) for each in lists)
         and all(isinstance(text, str) for text in chain(texts, *lists))
-        and all(isinstance(number, int) and number >= 0 for number in numbers)
+        and isinstance(runes, dict)
+        # True and False are numbers too, to Python.
+        and all(type(n) is int and n >= 0 for n in chain(numbers, runes.values()))
     )
 
 
@@ -322,5 +435,6 @@ def _download(path: Path) -> None:
         if response.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
     # Cards leave the data over time, but saved games still have them.
-    cards = {card["id"]: card for card in [*_cached(path), *json.loads(body)]}
+    new = filter(_is_card, json.loads(body))
+    cards = {card["id"]: card for card in [*_cached(path), *new]}
     write(path, json.dumps([*cards.values()]).encode())

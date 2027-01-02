@@ -136,9 +136,19 @@ def test_details_hold_the_fight_and_then_the_standings(tmp_path: Path) -> None:
         "Enemy board: empty.",
         "",
         "Cards:",
-        "Harmless Bonehead, tier 1, 1/1, Undead minion. "
+        "Harmless Bonehead",
+        "Tier 1",
+        "1 1",
         "Deathrattle: Summon two 1/1 Skeletons.",
-        "Risen Rider, tier 1, 2/1, Undead minion. Taunt Reborn",
+        "Undead",
+        "Minion",
+        "",
+        "Risen Rider",
+        "Tier 1",
+        "2 1",
+        "Taunt Reborn",
+        "Undead",
+        "Minion",
     ]
     assert game.rows[fight + 1].details.split("\n") == [
         "Round 2, 4 gold, tavern tier 1. You have 30 health and 18 armor, 1st place.",

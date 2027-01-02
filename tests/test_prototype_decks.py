@@ -125,8 +125,8 @@ def test_a_deck_reads_by_mana_cost(tmp_path: Path) -> None:
         [],
     ]
     assert page.rows[3].details == (
-        "Band Manager, 4 mana, 4/4, minion.\n"
-        "Ice Block, 3 mana, spell. Prevent fatal damage."
+        "Band Manager\n4 mana\n4 4\nMinion\n1 copy\nCore\n\n"
+        "Ice Block\n3 mana\nPrevent fatal damage.\nSpell\nCore"
     )
 
 
@@ -276,13 +276,13 @@ def test_search_finds_every_word_and_puts_the_named_card_first() -> None:
     assert found("legacy") == ["Fireball"]
     assert found("anti decor etc") == found("anti-décor e.t.c.") == ["Anti-Décor"]
     assert found("gain mana") == ["Coin"]
-    assert CARDS.search("coin")[0].details.endswith("\nRogue, Mage and Druid, Core.")
+    assert CARDS.search("coin")[0].details.endswith("\nCore\nRogue, Mage and Druid")
     assert found("frost bolt") == found("Frost-Bolt") == ["Frostbolt"]
     assert found("etc") == found("antidécor") == ["Anti-Décor"]
     assert found("age") == []
     assert found("!!!") == found("-") == []
     assert [row.details for row in CARDS.search("battlegrounds")] == [
-        "Dragon, 6 gold, spell.\nBattlegrounds."
+        "Dragon\n6 gold\nSpell\nBattlegrounds"
     ]
 
 
@@ -310,10 +310,64 @@ def test_filters_keep_the_order_of_a_search_with_words() -> None:
     assert found("titan", "Mage") == found("!!!", "Mage") == []
 
 
+# Each kind of card, as a player hears it in Hearthstone Access. Nobody has
+# published the order, so this is the only record of it.
+HEARD = [
+    (
+        card(21, "Grimewalker", 3, type="MINION", attack=2, health=4, text="Give it.")
+        | {"races": ["MECHANICAL"], "rarity": "COMMON", "set": "TITANS"}
+        | {"runeCost": {"blood": 0, "frost": 0, "unholy": 1}},
+        "Grimewalker|3 mana|1 Unholy|2 4|Give it.|Mech|Minion|Common|2 copies|Titans",
+    ),
+    (
+        card(22, "Soulcage", 4, text="Spend 5.", spellSchool="SHADOW", rarity="RARE")
+        | {"runeCost": {"blood": 0, "frost": 0, "unholy": 1}, "set": "TITANS"},
+        "Soulcage|4 mana|1 Unholy|Spend 5.|Shadow|Spell|Rare|2 copies|Titans",
+    ),
+    (
+        card(23, "Sphere", 1, type="WEAPON", attack=0, durability=4, text="Look.")
+        | {"rarity": "LEGENDARY", "set": "SCHOLOMANCE"},
+        "Sphere|1 mana|0 4|Look.|Weapon|Legendary|2 copies|Scholomance",
+    ),
+    (
+        card(24, "Hold", 1, type="LOCATION", health=2, text="Your next.")
+        | {"rarity": "EPIC", "set": "WONDERS"},
+        "Hold|1 mana|2 durability|Your next.|Location|Epic|2 copies|Caverns",
+    ),
+    (
+        card(25, "Reno", 8, type="HERO", health=30, armor=5, text="Battlecry.")
+        | {"rarity": "LEGENDARY", "set": "WILD_WEST", "heroPowerDbfId": 26},
+        "Reno|8 mana|Hero|5 armor|Battlecry.|Hero Power. Handcannon|2 mana|Shoot!|"
+        "Legendary|2 copies|Badlands",
+    ),
+]
+# A Battlegrounds minion can have a rarity from its other game.
+HEARD += [
+    (
+        card(27, "Warleader", 3, type="MINION", attack=3, health=3, text="Your other.")
+        | {"races": ["MURLOC"], "rarity": "EPIC", "set": "BATTLEGROUNDS"}
+        | {"techLevel": 2},
+        "Warleader|Tier 2|3 3|Your other.|Murloc|Minion",
+    )
+]
+HANDCANNON = card(26, "Handcannon", 2, type="HERO_POWER", text="Shoot!")
+
+
+@pytest.mark.parametrize(("known", "heard"), HEARD)
+def test_a_card_reads_line_by_line_as_in_hearthstone_access(
+    known: dict[str, Any], heard: str
+) -> None:
+    cards = Cards([known, HANDCANNON])
+
+    copies = 2 if "copies" in heard else 0
+    assert cards.details(known["id"], {}, copies).split("\n") == heard.split("|")
+
+
 def test_a_card_found_has_its_text_first_and_the_rest_in_its_details() -> None:
     [row, _] = CARDS.search("fireball")
 
     assert row.text == "Fireball, 4 mana, spell. Deal 6 damage."
     assert row.details == (
-        "Fireball, 4 mana, spell. Deal 6 damage.\nMage, Core and Legacy, Common and Free.\nHot."
+        "Fireball\n4 mana\nDeal 6 damage.\nSpell\n"
+        "Common and Free\nCore and Legacy\nMage\nHot."
     )
