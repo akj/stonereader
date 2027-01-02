@@ -14,7 +14,6 @@ import pytest
 from hslog import LogParser
 from hsreplay.document import HSReplayDocument
 
-from stonereader.prototype import replays
 from stonereader.prototype.games import GamePage
 from stonereader.prototype.logs import _read_line
 from stonereader.prototype.replays import Replays
@@ -105,7 +104,7 @@ def _another_zip(path: Path) -> Path:
 
 TWO = REWIND + WIN
 # It stops right where the first card would be played.
-START = WIN[: WIN.index("BLOCK_START BlockType=PLAY")]
+START = WIN[: WIN.rindex("\n", 0, WIN.index("BLOCK_START BlockType=PLAY")) + 1]
 DAMAGED: dict[str, Callable[[Path], Path]] = {
     "no game": _xml(""),
     "an empty game": _xml("<Game/>"),
@@ -116,6 +115,9 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "only the start, twice": lambda path: hdtreplay(path, START + START),
     "only the start of Battlegrounds": lambda path: hdtreplay(
         path, BATTLEGROUNDS[: BATTLEGROUNDS.index("BlockType=PLAY")]
+    ),
+    "a missing player": lambda path: hdtreplay(
+        path, WIN.replace("Player EntityID=2 ", "", 1)
     ),
     "two games": lambda path: hdtreplay(path, TWO),
     "two games without seeds": lambda path: hdtreplay(
@@ -132,7 +134,7 @@ def test_a_file_without_one_whole_game_adds_nothing(
     with pytest.raises(ValueError, match="no game StoneReader can read"):
         Replays(tmp_path / "home").open(file, CARDS)
 
-    assert kept(tmp_path / "home") == []
+    assert [*(tmp_path / "home" / "files").iterdir()] == []
 
 
 def test_a_game_removed_while_the_others_load_is_skipped(tmp_path: Path) -> None:
@@ -165,7 +167,7 @@ def test_an_old_game_another_program_has_open_comes_along_later(
 ) -> None:
     busy = hsreplay(tmp_path / "busy.hsreplay", WIN)
     _old_app(tmp_path, busy, hsreplay(tmp_path / "free.hsreplay", REWIND))
-    copy = replays._copy
+    copy = shutil.copyfile
 
     def refuse(path: Path, to: Path) -> None:
         if path == busy:
@@ -173,7 +175,7 @@ def test_an_old_game_another_program_has_open_comes_along_later(
         copy(path, to)
 
     with monkeypatch.context() as patched:
-        patched.setattr(replays, "_copy", refuse)
+        patched.setattr(shutil, "copyfile", refuse)
         [free] = Replays(tmp_path).load(CARDS)
     assert isinstance(free, GamePage)
     assert free.file

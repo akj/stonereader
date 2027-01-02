@@ -16,6 +16,7 @@ import time
 import zipfile
 from codecs import BOM_UTF8
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from itertools import chain
@@ -71,19 +72,13 @@ class Replays:
 
     def open(self, path: Path, cards: Cards) -> GamePage:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
-        self._folder.mkdir(parents=True, exist_ok=True)
-        copy = self._folder / _name(path)
-        # A copy that was damaged since has another name by now.
-        is_kept = copy.exists() and _name(copy) == copy.name
-        try:
-            page = _page(copy if is_kept else path, cards)
-        except OSError:
-            raise
-        except Exception as exc:
-            logger.warning("could not open %s: %r", path, exc)
-            raise ValueError("no game StoneReader can read") from exc
-        if not is_kept:
-            _copy(path, copy)
+        with self._snapshot(path) as (snapshot, copy):
+            try:
+                page = _page(snapshot, cards)
+            except Exception as exc:
+                logger.warning("could not read a game in %s: %r", path, exc)
+                raise ValueError("no game StoneReader can read") from exc
+            _keep(snapshot, copy)
         return replace(page, file=copy)
 
     def remove(self, file: Path) -> None:
@@ -99,7 +94,8 @@ class Replays:
         for saved in [saved for saved in found if saved not in done]:
             path = Path(saved)
             try:
-                _copy(path, self._folder / _name(path))
+                with self._snapshot(path) as (snapshot, copy):
+                    _keep(snapshot, copy)
             except FileNotFoundError:
                 logger.warning("the old app's %s is gone", path)
             except OSError:  # Another program may have it open, so try next time.
@@ -107,26 +103,38 @@ class Replays:
                 continue
             write(list_of_done, json.dumps(done := [*done, saved]).encode())
 
+    @contextmanager
+    def _snapshot(self, path: Path) -> Iterator[tuple[Path, Path]]:
+        """Copy a file, so that the same one is named, read and kept.
+
+        When it was written comes along, which may be all that dates a game. Nothing
+        else does, such as being read-only.
+        """
+        self._folder.mkdir(parents=True, exist_ok=True)
+        # Another file can come in at the same time.
+        snapshot = self._folder / f"{get_ident()}.partial"
+        try:
+            shutil.copyfile(path, snapshot)
+            os.utime(snapshot, ns=(time.time_ns(), path.stat().st_mtime_ns))
+            yield snapshot, self._folder / _name(snapshot)
+        finally:
+            snapshot.unlink(missing_ok=True)
+
 
 def _name(path: Path) -> str:
     """Name a copy by what's in it, so the same game is never kept twice."""
     return hashlib.sha256(path.read_bytes()).hexdigest()[:32]
 
 
-def _copy(path: Path, copy: Path) -> None:
-    """Copy a file and when it was written, which may be all that dates a game.
-
-    Nothing else comes along, such as being read-only.
-    """
-    # The same file can be opened while the old app's games come over.
-    partial = copy.with_name(f"{copy.name}.{get_ident()}.partial")
-    shutil.copyfile(path, partial)
-    os.utime(partial, ns=(time.time_ns(), path.stat().st_mtime_ns))
-    partial.replace(copy)
+def _keep(snapshot: Path, copy: Path) -> None:
+    """Make a snapshot the copy, unless there's one that hasn't been damaged since."""
+    if not copy.exists() or _name(copy) != copy.name:
+        snapshot.replace(copy)
 
 
 def _written(path: Path) -> datetime:
-    return datetime.fromtimestamp(path.stat().st_mtime)
+    # Windows knows no time before 1970.
+    return datetime.fromtimestamp(max(path.stat().st_mtime, 86_400))
 
 
 def _page(path: Path, cards: Cards) -> GamePage:
@@ -135,6 +143,8 @@ def _page(path: Path, cards: Cards) -> GamePage:
     seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
+    if any(len(tree.packets[0].players) != 2 for tree in log.trees):
+        raise ValueError("a player is missing")
     # A file that's cut short can still start like a game.
     if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
         raise ValueError("nothing happens in this game")
