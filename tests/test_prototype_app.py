@@ -896,9 +896,10 @@ def copied():
     note("read.txt", "the clipboard")
     text = (folder / "clipboard.txt").read_text(encoding="utf-8")
     if text == "with a dialog open":
-        # What a message box is made of, without its sound.
-        popup_and_visible = 0x80000000 | 0x10000000
-        real.CreateWindowExW(0, "#32770", "", popup_and_visible, *[0] * 8)
+        # What a message box is made of, without its sound, and shown without the focus.
+        popup, unfocused = 0x80000000, 4
+        box = real.CreateWindowExW(0, "#32770", "", popup, *[0] * 8)
+        real.ShowWindow(box, unfocused)
     return None if text == "busy" else text
 
 class Windows:
@@ -1003,7 +1004,7 @@ def _look_up_cards(session: Path, app: App) -> None:
     clipboard.write_text("with a dialog open")
     app.hotkey(3)
     _wait_until(lambda: len(said.read_text().splitlines()) == 4)
-    assert app.heard == []
+    app.stays_quiet()
 
 
 def test_a_copied_name_opens_the_search_from_any_program(tmp_path: Path) -> None:
