@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,15 @@ from hearthstone.enums import FormatType
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.decks import load_decks
-from stonereader.prototype.games import save_logs
+from stonereader.prototype.games import load_results, save_logs
+from stonereader.prototype.pages import Page
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
+WIN, REWIND, BATTLEGROUNDS = (
+    gzip.decompress((FIXTURES / f"{name}.log.gz").read_bytes()).decode()
+    for name in ("ranked_win", "ranked_rewind", "battlegrounds")
+)
 
 
 def card(number: int, name: str, cost: int | None, **more: Any) -> dict[str, Any]:
@@ -19,30 +29,29 @@ def card(number: int, name: str, cost: int | None, **more: Any) -> dict[str, Any
     return {"dbfId": number, "id": f"C{number}", "name": name, **kind, **costs, **more}
 
 
-CARDS = Cards(
-    [
-        card(1, "Jaina", None, type="HERO"),
-        card(
-            2,
-            "Fireball",
-            4,
-            text="Deal 6 damage.",
-            rarity="COMMON",
-            flavor="<i>Hot.</i>",
-        ),
-        card(3, "Frostbolt", 2, text="Deal 3 damage. Freeze it."),
-        card(4, "Band Manager", 4, type="MINION", attack=4, health=4),
-        card(5, "Ice Block", 3, text="Prevent fatal damage."),
-        card(6, "Fireball", 4, text="Deal 6 damage.", set="LEGACY", rarity="FREE"),
-        card(7, "Archmage", 7, text="Add a 'Fireball' to your hand."),
-        card(8, "Fire Fly", None, collectible=False),
-        card(9, "N'Zoth", 3, text="Deal 1 damage.", classes=["ROGUE", "DRUID"]),
-        card(10, "Frostbolt", 3, text="Deal 3 damage.", set="CORE_HIDDEN"),
-        card(13, "Coin", 0, text="Gain 1 Mana.", classes=["ROGUE", "MAGE", "DRUID"]),
-        card(12, "Anti-Décor, E.T.C.", 1),
-        card(11, "Dragon", 6, set="BATTLEGROUNDS", isBattlegroundsPoolMinion=True),
-    ]
-)
+DATA = [
+    card(1, "Jaina", None, type="HERO"),
+    card(
+        2,
+        "Fireball",
+        4,
+        text="Deal 6 damage.",
+        rarity="COMMON",
+        flavor="<i>Hot.</i>",
+    ),
+    card(3, "Frostbolt", 2, text="Deal 3 damage. Freeze it."),
+    card(4, "Band Manager", 4, type="MINION", attack=4, health=4),
+    card(5, "Ice Block", 3, text="Prevent fatal damage."),
+    card(6, "Fireball", 4, text="Deal 6 damage.", set="LEGACY", rarity="FREE"),
+    card(7, "Archmage", 7, text="Add a 'Fireball' to your hand."),
+    card(8, "Fire Fly", None, collectible=False),
+    card(9, "N'Zoth", 3, text="Deal 1 damage.", classes=["ROGUE", "DRUID"]),
+    card(10, "Frostbolt", 3, text="Deal 3 damage.", set="CORE_HIDDEN"),
+    card(13, "Coin", 0, text="Gain 1 Mana.", classes=["ROGUE", "MAGE", "DRUID"]),
+    card(12, "Anti-Décor, E.T.C.", 1),
+    card(11, "Dragon", 6, set="BATTLEGROUNDS", isBattlegroundsPoolMinion=True),
+]
+CARDS = Cards(DATA)
 
 
 def deck(name: str, number: int, cards: dict[int, int], owner: int = 0) -> str:
@@ -52,12 +61,19 @@ def deck(name: str, number: int, cards: dict[int, int], owner: int = 0) -> str:
     return "".join(f"I 21:26:00.0000000 {line}\n" for line in lines)
 
 
-def log_in(logs: Path, day: int, *decks: str) -> None:
-    """Log in without playing a game, and save what Hearthstone wrote."""
+def log_in(logs: Path, day: int, *decks: str, game: str = "") -> None:
+    """Log in, maybe play a game, and save what Hearthstone wrote."""
     session = logs / f"Hearthstone_2026_01_{day:02}_21_00_00"
     session.mkdir(parents=True)
     (session / "Decks.log").write_text("".join(decks), encoding="utf-8")
+    # Each day's game is another one.
+    game = game.replace("GAME_SEED value=", f"GAME_SEED value={day}")
+    (session / "Power.log").write_text(game, encoding="utf-8")
     assert save_logs(logs, logs / "saved") == []
+
+
+def load(logs: Path, cards: Cards = CARDS) -> list[Page]:
+    return load_decks(logs / "saved", cards, load_results(logs / "saved", cards))
 
 
 QUEUED = "I 21:26:00.0000000 Finding Game With Deck:\n"
@@ -68,11 +84,11 @@ def test_decks_are_the_latest_ones_with_the_last_played_first(tmp_path: Path) ->
     log_in(tmp_path, 1, old, QUEUED + deck("Deleted since", 9, {2: 2}), QUEUED + old)
     log_in(tmp_path, 2, deck("Aggro", 8, {3: 2}), old, deck("Tempo", 7, {3: 1}))
 
-    decks = load_decks(tmp_path / "saved", CARDS)
+    _all, *decks = load(tmp_path)
 
     assert [deck.title for deck in decks] == [
-        "Tempo, Wild Mage, last played January 1",
-        "Aggro, Wild Mage",
+        "Tempo, Wild Mage, 0 wins, 0 losses, last played January 1",
+        "Aggro, Wild Mage, no games yet",
     ]
     # The deck was edited after that game.
     assert [row.text for row in decks[0].rows] == ["2 mana, 1 card", "Frostbolt"]
@@ -81,7 +97,7 @@ def test_decks_are_the_latest_ones_with_the_last_played_first(tmp_path: Path) ->
 def test_a_deck_reads_by_mana_cost(tmp_path: Path) -> None:
     log_in(tmp_path, 1, deck("Tempo", 7, {99: 1, 4: 1, 2: 2, 3: 2}, owner=4))
 
-    [page] = load_decks(tmp_path / "saved", CARDS)
+    [_all, page] = load(tmp_path)
 
     assert [(row.text, row.heading) for row in page.rows] == [
         ("2 mana, 2 cards", True),
@@ -101,10 +117,42 @@ def test_a_deck_reads_by_mana_cost(tmp_path: Path) -> None:
 def test_a_deck_with_no_cards_yet_says_so(tmp_path: Path) -> None:
     log_in(tmp_path, 1, deck("New", 7, {}))
 
-    [page] = load_decks(tmp_path / "saved", CARDS)
+    [_all, page] = load(tmp_path)
 
-    assert page.title == "New, Wild Mage"
+    assert page.title == "New, Wild Mage, no games yet"
     assert [row.text for row in page.rows] == ["This deck has no cards yet"]
+
+
+def ending(mine: str, theirs: str) -> str:
+    return WIN.replace("=WON", "=YOU").replace("=LOST", theirs).replace("=YOU", mine)
+
+
+def test_a_deck_keeps_its_record_when_edited(tmp_path: Path) -> None:
+    old, new = deck("Tempo", 7, {2: 2}), deck("Tempo 2", 7, {3: 2})
+    watching = "D 21:26:10.0000000 ================== Begin Spectating 1st player\n"
+    log_in(tmp_path, 1, QUEUED + old, game=WIN)
+    log_in(tmp_path, 2, QUEUED + deck("Deleted since", 9, {2: 2}), game=WIN)
+    log_in(tmp_path, 3, QUEUED + new, game=ending("=LOST", "=WON"))
+    log_in(tmp_path, 4, QUEUED + new, game=REWIND)
+    log_in(tmp_path, 5, QUEUED + new, game=ending("=TIED", "=TIED"))
+    log_in(tmp_path, 6, QUEUED + new, game=WIN[: len(WIN) // 2])
+    log_in(tmp_path, 7, QUEUED + new, game=watching + WIN)
+    log_in(tmp_path, 8, QUEUED + new, game=BATTLEGROUNDS)
+    known = json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8"))
+
+    everything, tempo = load(tmp_path, Cards(DATA + known))
+
+    assert everything.title == "All decks, 3 wins, 1 loss"
+    assert [row.text for row in everything.rows] == [
+        "Against Death Knight, 2 wins, 1 loss",
+        "Against Rogue, 1 win, 0 losses",
+    ]
+    assert tempo.title == ("Tempo 2, Wild Mage, 2 wins, 1 loss, last played January 8")
+    assert [(row.text, row.heading) for row in tempo.rows[2:]] == [
+        ("2 wins, 1 loss", True),
+        ("Against Death Knight, 1 win, 1 loss", False),
+        ("Against Rogue, 1 win, 0 losses", False),
+    ]
 
 
 def found(words: str) -> list[str]:

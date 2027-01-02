@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Iterator
-from itertools import takewhile
+from dataclasses import dataclass
+from itertools import chain, takewhile
 from pathlib import Path
 
 from hearthstone.enums import GameTag, GameType, PlayState, Zone
@@ -14,10 +15,10 @@ from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.logs import GameLog, games, save, sessions
+from stonereader.prototype.logs import GameLog, deck_games, games, save, sessions
 from stonereader.prototype.pages import Page, Row, notice
 from stonereader.prototype.story import tell
-from stonereader.prototype.table import Table
+from stonereader.prototype.table import Table, walk
 from stonereader.prototype.wording import FORMATS, count, day
 
 logger = logging.getLogger(__name__)
@@ -33,11 +34,21 @@ _MODES: dict[int, str] = {
 }
 BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
 _DUOS = {mode for mode in BATTLEGROUNDS if "DUO" in mode.name}
+_COUNTED = (GameType.GT_RANKED, GameType.GT_CASUAL)
 _RESULTS: dict[int, str] = {
     PlayState.WON: "Won",
     PlayState.LOST: "Lost",
     PlayState.TIED: "Tied",
 }
+
+
+@dataclass(frozen=True)
+class Result:
+    """A game you won or lost, with the number of the deck you played."""
+
+    deck: str
+    against: str
+    won: bool
 
 
 # You can log in, which lists your decks, without playing a game.
@@ -72,6 +83,27 @@ def load_games(saved_dir: Path, cards: Cards) -> Iterator[Page]:
         yield _read_or_explain(log, cards)
 
 
+def load_results(saved_dir: Path, cards: Cards) -> list[Result]:
+    """Return every Ranked or Casual game you won or lost with one of your decks."""
+    results = []
+    for log in deck_games(saved_dir):
+        if log.deck is None or log.game_type not in _COUNTED:
+            continue
+        try:
+            table = Table(cards, me(log))
+            for tree in log.trees:
+                for packet in chain.from_iterable(map(walk, tree.packets)):
+                    table.apply(packet)
+        except Exception:  # The games list says that this one can't be read.
+            logger.exception("could not tell who won the game from %s", log.started)
+            continue
+        state = table.players[True].tag(GameTag.PLAYSTATE)
+        if state in (PlayState.WON, PlayState.LOST):
+            won = state == PlayState.WON
+            results.append(Result(log.deck.number, table.classes[False], won))
+    return results
+
+
 def _read_or_explain(log: GameLog, cards: Cards) -> Page:
     """Keep one unreadable game from hiding the rest."""
     try:
@@ -79,28 +111,27 @@ def _read_or_explain(log: GameLog, cards: Cards) -> Page:
     except Exception as exc:
         logger.exception("could not read the game from %s", log.started)
         text = f"StoneReader could not read this game: {exc!r}"
-        return notice(text, f"Unreadable game, {_when(log)}")
+        return notice(text, _title(log, "Unreadable game"))
 
 
 def read_game(log: GameLog, cards: Cards) -> Page:
     """Tell one game, whatever its mode."""
-    when = _when(log)
     if log.game_type in _DUOS:
         text = "Battlegrounds Duos replays aren't readable yet."
-        return notice(text, f"Battlegrounds Duos, {when}")
+        return notice(text, _title(log, "Battlegrounds Duos"))
     if not log.trees:
         raise ValueError("its log can't be read")
     table = Table(cards, me(log))
     if log.game_type in BATTLEGROUNDS:
         rows = battlegrounds.tell(log.trees, table)
-        parts = [
+        title = _title(
+            log,
             rows[-1].text,
             table.name(table.hero(True)),
             count(battlegrounds.rounds(table), "round"),
             "Battlegrounds",
-            when,
-        ]
-        return Page(", ".join(parts), rows)
+        )
+        return Page(title, rows)
     rows = tell(log.trees, table)
     if not rows:
         text = "Hearthstone's log has no plays for this game."
@@ -108,16 +139,22 @@ def read_game(log: GameLog, cards: Cards) -> Page:
     result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
     turns = table.players[True].tag(GameTag.TURN)
     mode = _MODES.get(log.game_type, "Other mode")
-    if log.game_type in (GameType.GT_RANKED, GameType.GT_CASUAL):
+    if log.game_type in _COUNTED:
         mode = f"{mode} {FORMATS.get(log.format_type, '')}".strip()
-    parts = [
+    title = _title(
+        log,
         f"{result} against {table.classes[False]}",
         log.deck.name if log.deck else table.classes[True],
         count(turns, "turn"),
         mode,
-        when,
-    ]
-    return Page(", ".join(parts), rows)
+    )
+    return Page(title, rows)
+
+
+def _title(log: GameLog, *parts: str) -> str:
+    """Name a game by what tells it from the others, then when it was."""
+    watched = ["Watched"] if log.watched else []
+    return ", ".join([*watched, *parts, _when(log)])
 
 
 def me(log: GameLog) -> int:

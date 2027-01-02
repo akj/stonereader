@@ -30,6 +30,10 @@ uv run python -m stonereader.prototype
 - Decks come from Hearthstone, which lists them each time you log in. The one you
   played last is first. A deck reads by mana cost, and Page Up and Page Down move
   from one cost to the next.
+- Each deck says how many games you won and lost with it, and opening one gives
+  your record against each class, after its cards. The first row is all your decks
+  together, including any you've deleted. Ranked and Casual games count, once
+  StoneReader has saved them.
 - While you're in Hearthstone, Control+Shift+L tells you the cards left in your
   deck. Control+Shift+P opens a list of the cards your opponent holds: how long
   they've had each one, which card created it, and its name if you've seen it.
@@ -50,6 +54,9 @@ read yet.
 Hearthstone deletes its logs after a few sessions. StoneReader keeps its own
 compressed copy in `.stonereader\games` in your user folder, and lists your
 games from there. A Ranked game takes about 50 KB.
+
+Games you watched someone else play are marked as watched, and don't count in your
+record.
 
 It saves whatever Hearthstone still has when you open StoneReader or press F5,
 so open it every few sessions. A game you save partway through is completed the

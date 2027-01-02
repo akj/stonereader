@@ -10,7 +10,7 @@ import wx
 
 from stonereader.prototype.cards import load_cards
 from stonereader.prototype.decks import load_decks
-from stonereader.prototype.games import load_games, save_logs
+from stonereader.prototype.games import load_games, load_results, save_logs
 from stonereader.prototype.keys import GameKeys, Key, in_hearthstone, speaker
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.pages import Page, notice
@@ -38,7 +38,7 @@ def _load() -> Library:
         problems = save_logs(logs, SAVED_DIR)
     cards = load_cards()
     return Library(
-        decks=load_decks(SAVED_DIR, cards),
+        decks=load_decks(SAVED_DIR, cards, load_results(SAVED_DIR, cards)),
         cards=cards,
         games=chain(problems, load_games(SAVED_DIR, cards)),
     )

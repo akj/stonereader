@@ -65,6 +65,7 @@ def run(
     deck = [(numbers["Shield Block"], 2)]
     code = write_deckstring(deck, [numbers["Deathwing"]], FormatType.FT_WILD)
     (session / "Decks.log").write_text(
+        f"I 21:00:00.0000000 Finding Game With Deck:\n"
         f"I 21:00:00.0000000 ### Odyn\n"
         f"I 21:00:00.0000000 # Deck ID: 1\n"
         f"I 21:00:00.0000000 {code}\n",
@@ -96,6 +97,8 @@ def test_saved_games_open_after_hearthstone_deletes_its_logs(tmp_path: Path) -> 
 def _visit_each_tab(_session: Path, app: App) -> None:
     app.wait_for("Won against Death Knight")
     app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+    app.press(DOWN)
     app.wait_for("Odyn, Wild Warrior")
     app.press(ENTER)
     app.wait_for("2 mana, 2 cards")

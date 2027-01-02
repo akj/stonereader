@@ -16,7 +16,7 @@ import pytest
 import wx
 
 from stonereader.prototype.cards import Cards, load_cards
-from stonereader.prototype.games import load_games, save_logs
+from stonereader.prototype.games import load_games, load_results, save_logs
 from stonereader.prototype.pages import Page, Row
 from stonereader.prototype.window import PageFrame
 
@@ -24,6 +24,10 @@ FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 WIN, REWIND = (
     gzip.decompress((FIXTURES / f"ranked_{name}.log.gz").read_bytes()).decode()
     for name in ("win", "rewind")
+)
+WATCHING, STOPPED = (
+    f"D 21:20:00.0000000 ================== {what} ==================\n"
+    for what in ("Begin Spectating 1st player", "End Spectator Mode")
 )
 CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
 DECKS = """\
@@ -234,6 +238,42 @@ def test_a_reconnect_after_a_restart_continues_the_same_game(tmp_path: Path) -> 
     )
 
 
+def test_a_game_you_only_watched_is_marked(tmp_path: Path) -> None:
+    played, watched = play(tmp_path, f"{WATCHING}{REWIND}{STOPPED}{WIN}")
+
+    assert played.title.startswith("Won against Death Knight, Odyn Warrior, ")
+    # The deck you queued with before isn't the one you watched.
+    assert watched.title == (
+        "Watched, Won against Rogue, Druid, 7 turns, Ranked Wild, January 2, 9:26 PM"
+    )
+
+
+def test_a_watched_game_is_marked_even_if_it_was_saved_without_that(
+    tmp_path: Path,
+) -> None:
+    # StoneReader used to save the same lines, but not the ones about watching.
+    [_, before] = play(tmp_path, REWIND + WIN)
+
+    [_, now] = play(tmp_path, f"{WATCHING}{REWIND}{STOPPED}{WIN}")
+
+    assert before.title.startswith("Won against Rogue, Giants Druid")
+    assert now.title.startswith("Watched, Won against Rogue, Druid")
+    assert now.rows == before.rows
+
+
+def test_a_game_known_to_be_watched_only_after_a_restart_is_marked(
+    tmp_path: Path,
+) -> None:
+    opening = WIN[: WIN.index("BLOCK_START BlockType=PLAY")].rpartition("\n")[0]
+
+    play(tmp_path, opening)
+    later = WATCHING + WIN.replace("D 02:", "D 03:")
+    [game] = play(tmp_path, later, decks="", session="2026_01_03_03_27_30")
+
+    assert game.title.startswith("Watched, Won against Death Knight, Warrior, ")
+    assert load_results(tmp_path / "saved", CARDS) == []
+
+
 def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:
     games = play(tmp_path, REWIND + WIN)
     shutil.rmtree(tmp_path / "Hearthstone_2026_01_02_21_00_00")
@@ -301,6 +341,21 @@ def test_a_damaged_game_does_not_hide_older_ones(tmp_path: Path) -> None:
 
     assert len(games) == 2
     assert games[1].title.startswith("Won against Rogue, Giants Druid")
+
+
+def test_a_game_that_lost_whose_cards_are_whose_is_unreadable(tmp_path: Path) -> None:
+    # Its first face-up card has lost the line that says whose it is.
+    shown = WIN.index("SHOW_ENTITY - Updating Entity=")
+    owner = re.compile(r".* tag=CONTROLLER .*\n")
+    lost = WIN[:shown].replace("GAME_SEED value=17", "GAME_SEED value=18")
+    damaged = owner.sub("", lost) + owner.sub("", WIN[shown:], count=1)
+
+    titles = [game.title for game in play(tmp_path, REWIND + damaged)]
+    results = load_results(tmp_path / "saved", CARDS)
+
+    assert titles[0] == "Unreadable game, January 3, 2:27 AM"
+    assert titles[1].startswith("Won against Rogue")
+    assert [result.against for result in results] == ["Rogue"]
 
 
 def test_a_game_cut_short_stays_apart_from_the_next(tmp_path: Path) -> None:

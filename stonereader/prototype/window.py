@@ -228,7 +228,7 @@ class MainFrame(wx.Frame):
         self._over_game: PageFrame | None = None
         self._tabs = wx.Notebook(self)
         self.games = _Pages(self._tabs, "&Games", "&Plays")
-        self.decks = _Pages(self._tabs, "&Decks", "&Cards")
+        self.decks = _Pages(self._tabs, "&Decks", "&Contents")
         self.cards = _Search(self._tabs)
         self._tabs.AddPage(self.games, "Games")
         self._tabs.AddPage(self.decks, "Decks")
