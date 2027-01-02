@@ -85,6 +85,26 @@ Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
 downloaded once a day at most. Battlegrounds Duos games are listed but can't be
 read yet.
 
+### Hearthstone's logs
+
+Hearthstone only logs your games if a file called `log.config` tells it to, so
+StoneReader turns that on when you open it. It changes nothing else in the file,
+which other trackers use too. Hearthstone reads the file when it starts. If it was
+open at the time, close it and start it again. The first line of your games list says
+when StoneReader turned the logs on, or why it couldn't.
+
+### Updates
+
+Once StoneReader is installed, it looks for a newer version on GitHub each time you
+open it. If there is one, the title of StoneReader's window says so, and your screen
+reader says the title each time you come to the window. Otherwise it says nothing.
+"Check for updates" in the Help menu always gives you an answer, and is where you
+install a new version. StoneReader downloads nothing until you say yes.
+Then it closes, and opens again once the new version is installed. If the settings or
+a question is open by then, it waits until you're done with it.
+
+If you run StoneReader from its source code, it doesn't look for updates.
+
 ### Settings
 
 Settings in the File menu has three things you can change:

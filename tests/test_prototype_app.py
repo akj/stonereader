@@ -36,6 +36,7 @@ from tests.hidden_desktop import (
     drive,
 )
 from tests.test_prototype import CARDS
+from tests.test_prototype_log_config import NEW
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 SOUNDS, YOURS = ord("L"), ord("Y")
@@ -55,11 +56,25 @@ __main__.main()
 # A hidden desktop doesn't keep everything from you, so every test starts with this.
 # Windows plays a sound with its own message box. These have the same buttons, and give
 # the focus back before they return as it does. Hotkeys and the clipboard are shared by
-# every desktop, and the app holds one of them from the start.
+# every desktop, and the app holds one of them from the start. Hearthstone reads a file
+# in your real AppData, so the app doesn't start if it would use that. And nothing is
+# ever fetched from the internet, or installed.
 _QUIETLY = """
+import ctypes
+import os
+import subprocess
+import urllib.request
 import wx
 from stonereader.prototype import keys, window
 from tests import fake_hotkeys
+
+# Windows says whose computer this is, whatever the environment does.
+yours, size = ctypes.create_unicode_buffer(260), ctypes.c_ulong(260)
+whose = ctypes.c_void_p(-4), yours, ctypes.byref(size)
+assert ctypes.windll.userenv.GetUserProfileDirectoryW(*whose)
+for name, folder in (("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")):
+    real = os.path.join(yours.value, "AppData", folder)
+    assert os.path.normcase(os.environ[name]) != os.path.normcase(real)
 
 def ask(text, title, style=wx.OK, parent=None):
     before = wx.Window.FindFocus()
@@ -75,12 +90,16 @@ class Windows(fake_hotkeys.Windows):
     def __getattr__(self, name):
         return getattr(self.real, name)
 
-def refuse(*_):
-    raise AssertionError("that's your own clipboard")
+def refuse(*_, **__):
+    raise AssertionError("that's your own clipboard, or a program")
+
+def offline(*_, **__):
+    raise OSError("there's no internet in a test")
 
 wx.MessageBox = ask
 keys._user32 = Windows()
-window._copied = window._copy = refuse
+window._copied = window._copy = subprocess.Popen = refuse
+urllib.request.urlopen = offline
 """
 
 _AS_USUAL = """
@@ -177,15 +196,29 @@ def run(
 def start(
     tmp_path: Path,
     script: Callable[[App], None],
-    args: tuple[str, ...],
+    args: tuple[str, ...] = ("-c", _AS_USUAL),
     program_files: str = "",
 ) -> None:
-    """Start the app on what's there already, with message boxes that are silent."""
-    folder = str(tmp_path / program_files)
+    """Start the app on what's there already, with message boxes that are silent.
+
+    Hearthstone's logs are on, unless there's something in the place of log.config.
+    """
+    folder, home = str(tmp_path / program_files), tmp_path / "home"
     places = {"PROGRAMFILES": folder, "PROGRAMFILES(X86)": folder}
-    env = os.environ | places | {"USERPROFILE": str(tmp_path / "home")}
+    places |= {"USERPROFILE": str(home), "APPDATA": str(home / "AppData" / "Roaming")}
+    places["LOCALAPPDATA"] = str(home / "AppData" / "Local")
+    env = os.environ | places
+    config = _log_config(tmp_path)
+    config.parent.mkdir(parents=True, exist_ok=True)
+    if not config.exists():
+        config.write_bytes(NEW)
     run_code, code, *others = args
     drive([run_code, _QUIETLY + code, *others], env, script)
+
+
+def _log_config(tmp_path: Path) -> Path:
+    local = tmp_path / "home" / "AppData" / "Local"
+    return local / "Blizzard" / "Hearthstone" / "log.config"
 
 
 def _wait_until(done: Callable[[], bool]) -> None:
@@ -1376,3 +1409,341 @@ def test_a_folder_and_volume_you_choose_are_used_at_once(tmp_path: Path) -> None
         f"Hearthstone has no logs in {install}",
     ]
     assert _heard(tmp_path).splitlines()[1] == "CORE_EX1_606_Play, 89%, 7"
+
+
+def _turn_on_logs(session: Path, app: App) -> None:
+    config = _log_config(session.parents[2])
+    app.wait_for("StoneReader couldn't turn on Hearthstone's logs: ")
+    _wait_until(lambda: app.rows() == 2)
+    app.press(DOWN)
+    app.wait_for("Won against Death Knight")
+    config.rmdir()
+    # It stays for as long as you might not have started Hearthstone again.
+    for _ in range(2):
+        app.press(F5)
+        app.wait_for("StoneReader turned on Hearthstone's logs")
+        _wait_until(lambda: app.rows() == 2)
+    app.press(DOWN)
+    app.wait_for("Won against Death Knight")
+
+
+def _find_logs_on(app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    assert app.rows() == 1
+
+
+def test_hearthstones_logs_are_turned_on_and_it_says_so(tmp_path: Path) -> None:
+    config = _log_config(tmp_path)
+    config.mkdir(parents=True)  # Nobody can read or write a folder as a file.
+
+    run(tmp_path, _turn_on_logs)
+    assert config.read_bytes() == NEW
+
+    start(tmp_path, _find_logs_on)
+
+
+# The app as if version 1.2.3 were installed, unless the file "source" is there. What
+# GitHub has is in release.json and setup. It doesn't answer while the file "slow" is
+# there. What was fetched, started and asked is written down, and "ended" is there once
+# the app is over. While the file "late" is there, so is the first answer, which is
+# late.json. While "dialog" is, one of Windows' own is open. With the file "again", it's started again, and writes down the title of
+# the window that should come forward.
+_INSTALLED = """
+import atexit
+import ctypes
+import io
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+import wx
+from stonereader.prototype import __main__, updates, window
+
+folder = Path(sys.argv[1])
+if not (folder / "source").exists():
+    # Only there, as other packages would look for what PyInstaller packed.
+    updates.sys = SimpleNamespace(frozen=True)
+updates.__version__ = window.__version__ = "1.2.3"
+show, real = wx.MessageBox, window._user32
+
+def note(what, text):
+    with open(folder / what, "a") as file:
+        print(text, file=file)
+
+class Windows:
+    def __getattr__(self, name):
+        return getattr(real, name)
+    def SetForegroundWindow(self, window):
+        title = ctypes.create_unicode_buffer(100)
+        real.GetWindowTextW(window, title, 100)
+        note("front.txt", title.value)
+        return True
+
+def start_again():
+    while not (folder / "again").exists():
+        time.sleep(0.05)
+    window.show_running()
+
+def wait_without(file):
+    while (folder / file).exists():
+        time.sleep(0.05)
+
+def open_dialog():
+    # What a message box is made of, without its sound.
+    popup_and_visible = 0x80000000 | 0x10000000
+    dialog = real.CreateWindowExW(0, "#32770", "", popup_and_visible, *[0] * 8)
+    note("dialog", "open")
+    def close():
+        wait_without("dialog")
+        wx.CallAfter(real.DestroyWindow, dialog)
+    threading.Thread(target=close, daemon=True).start()
+
+class Answer(io.BytesIO):
+    status = 200
+
+def fetch(url, timeout):
+    name = "release.json" if url.endswith("/akj/stonereader/releases/latest") else url
+    is_late = (folder / "late").exists() and not (folder / "fetched.txt").exists()
+    note("fetched.txt", name)
+    if is_late:
+        wait_without("late")
+        name = "late.json"
+    if name == "setup" and (folder / "dialog").exists():
+        wx.CallAfter(open_dialog)
+    wait_without("slow")
+    return Answer((folder / name).read_bytes())
+
+def tell(text, *how, **more):
+    note("asked.txt", text)
+    return show(text, *how, **more)
+
+def begin(command):
+    if (folder / "blocked").exists():
+        raise OSError("a virus scanner says no")
+    note("started.txt", command[0].read_text() + " " + command[1])
+
+tempfile.tempdir = str(folder)
+urllib.request.urlopen = fetch
+subprocess.Popen = begin
+wx.MessageBox = tell
+window._user32 = Windows()
+threading.Thread(target=start_again, daemon=True).start()
+atexit.register((folder / "ended").touch)
+__main__.main()
+"""
+
+
+def _release(folder: Path, version: str, file: str = "release.json") -> None:
+    setup = {"name": "StoneReader-Setup.exe", "browser_download_url": "setup"}
+    setup |= {"size": len("the new one")}
+    release = {"tag_name": f"v{version}", "assets": [setup]}
+    (folder / file).write_text(json.dumps(release))
+
+
+def _fetched(folder: Path) -> list[str]:
+    file = folder / "fetched.txt"
+    return file.read_text().split() if file.exists() else []
+
+
+def _check_for_updates(app: App) -> None:
+    app.press_alt("h")
+    app.type("u")
+
+
+def _update(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    # GitHub hasn't answered yet, which holds nothing up.
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: _fetched(folder) == ["release.json"])
+    assert app.rows() == 1
+    app.heard.clear()
+    assert app.title() == "StoneReader"
+    (folder / "slow").unlink()
+    # A screen reader says this whenever you come to the window, and not before.
+    title = "StoneReader, version 99.0.0 is available"
+    _wait_until(lambda: app.title() == title)
+    app.stays_quiet()
+    assert app.rows() == 1
+    # Starting StoneReader again still finds it.
+    front = folder / "front.txt"
+    (folder / "again").touch()
+    _wait_until(front.exists)
+    _wait_until(lambda: front.read_text() == f"{title}\n")
+
+    def finish_with_settings() -> None:
+        """Have GitHub answer while the settings are open, which nothing disturbs."""
+        _open_settings(app)
+        app.heard.clear()
+        (folder / "slow").unlink()
+        app.stays_quiet()
+        # With Enter, its own OK would be heard too.
+        app.press(TAB, SHIFT)
+        app.wait_for("Cancel")
+        app.press(ENTER)
+
+    (folder / "slow").touch()
+    _check_for_updates(app)
+    finish_with_settings()
+    # Enter alone is no.
+    app.wait_for("&No")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    # There's nothing to download at first, and then it can't be started.
+    for problem in range(2):
+        _check_for_updates(app)
+        app.wait_for("&No")
+        (folder / "slow").touch()
+        app.press_alt("y")
+        finish_with_settings()
+        app.wait_for("OK")
+        app.press(ENTER)
+        app.wait_for("")
+        assert _fetched(folder).count("setup") == problem + 1
+        (folder / "setup").write_text("the new one")
+    (folder / "blocked").unlink()
+    _check_for_updates(app)
+    app.wait_for("&No")
+    # It waits for a message too, whichever window that's from.
+    (folder / "dialog").touch()
+    (folder / "setup").write_text("the 2nd one")
+    app.press_alt("y")
+    _wait_until(lambda: (folder / "dialog").read_text() == "open\n")
+    setup = folder / "StoneReader update" / "StoneReader-Setup.exe"
+    _wait_until(lambda: setup.read_text() == "the 2nd one")
+    time.sleep(0.7)  # It looks again every 0.3 seconds.
+    assert not (folder / "started.txt").exists()
+    (folder / "dialog").unlink()
+    _wait_until((folder / "ended").exists)
+
+
+def test_an_update_is_in_the_title_and_installed_only_if_you_say_yes(
+    tmp_path: Path,
+) -> None:
+    _release(tmp_path, "99.0.0")
+    for file in ("slow", "blocked"):
+        (tmp_path / file).touch()
+
+    run(tmp_path, _update, ("-c", _INSTALLED, str(tmp_path)))
+
+    assert (tmp_path / "started.txt").read_text() == "the 2nd one /SILENT\n"
+    asked = (tmp_path / "asked.txt").read_text().splitlines()
+    question = (
+        "StoneReader 99.0.0 is available. You have 1.2.3. Download and install it? "
+        "That can take a few minutes. StoneReader then closes, and opens again once "
+        "the new version is installed."
+    )
+    assert asked[:2] == [question, question]
+    assert asked[2].startswith("StoneReader couldn't update itself: [Errno 2]")
+    assert asked[3:] == [
+        question,
+        "StoneReader couldn't update itself: a virus scanner says no",
+        question,
+    ]
+
+
+def _ask_again(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    release = folder / "release.json"
+
+    def ask(button: str) -> str:
+        _check_for_updates(app)
+        app.wait_for(button)
+        app.press(ENTER)
+        app.wait_for("Won against Death Knight")
+        return app.title()
+
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: _fetched(folder) == ["release.json"])
+    app.heard.clear()
+    app.stays_quiet()
+    assert ask("OK") == "StoneReader"
+    for version in ("98.0.0", "99.0.0"):
+        _release(folder, version)
+        assert ask("&No") == f"StoneReader, version {version} is available"
+    # Not knowing changes nothing.
+    release.unlink()
+    assert ask("OK") == "StoneReader, version 99.0.0 is available"
+    _release(folder, "1.2.3")
+    assert ask("OK") == "StoneReader"
+    assert app.rows() == 1
+
+
+def test_the_title_says_what_was_last_found_and_asking_always_answers(
+    tmp_path: Path,
+) -> None:
+    run(tmp_path, _ask_again, ("-c", _INSTALLED, str(tmp_path)))
+
+    asked = (tmp_path / "asked.txt").read_text().splitlines()
+    assert len(asked) == 5
+    for failed in (asked[0], asked[3]):
+        assert failed.startswith("StoneReader couldn't check for updates: [Errno 2]")
+    assert asked[4] == "You have the newest StoneReader, 1.2.3."
+
+
+def _ask_before_the_first_answer(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: _fetched(folder) == ["release.json"])
+    _check_for_updates(app)
+    app.wait_for("&No")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    app.heard.clear()
+    (folder / "late").unlink()
+    app.stays_quiet()
+    assert app.title() == "StoneReader, version 99.0.0 is available"
+
+
+def test_a_slow_check_takes_back_nothing_found_since(tmp_path: Path) -> None:
+    _release(tmp_path, "99.0.0")
+    _release(tmp_path, "1.2.3", "late.json")
+    (tmp_path / "late").touch()
+
+    run(tmp_path, _ask_before_the_first_answer, ("-c", _INSTALLED, str(tmp_path)))
+
+
+def _close_while_downloading(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    app.wait_for("Won against Death Knight")
+    _check_for_updates(app)
+    app.wait_for("&No")
+    (folder / "slow").touch()
+    app.press_alt("y")
+    _wait_until(lambda: "setup" in _fetched(folder))
+    app.press_alt("f")
+    app.type("x")
+    _wait_until((folder / "ended").exists)
+    (folder / "slow").unlink()
+
+
+def test_closing_it_while_it_downloads_installs_nothing(tmp_path: Path) -> None:
+    _release(tmp_path, "99.0.0")
+    (tmp_path / "setup").write_text("the new one")
+
+    run(tmp_path, _close_while_downloading, ("-c", _INSTALLED, str(tmp_path)))
+
+    assert not (tmp_path / "started.txt").exists()
+
+
+def _ask_from_source(session: Path, app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    _check_for_updates(app)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+
+
+def test_from_its_source_it_never_looks_for_updates(tmp_path: Path) -> None:
+    (tmp_path / "source").touch()
+
+    run(tmp_path, _ask_from_source, ("-c", _INSTALLED, str(tmp_path)))
+
+    assert (tmp_path / "asked.txt").read_text() == (
+        "This StoneReader runs from its source code, so it can't update itself. Only "
+        "an installed one can.\n"
+    )
+    assert _fetched(tmp_path) == []

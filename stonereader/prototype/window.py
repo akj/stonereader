@@ -22,7 +22,8 @@ from pathlib import Path
 
 import wx
 
-from stonereader.prototype import sounds
+from stonereader import __version__
+from stonereader.prototype import sounds, updates
 from stonereader.prototype.cards import CLASSES, COSTS, Cards, Search
 from stonereader.prototype.decks import DeckPage, copied_page, kept_page
 from stonereader.prototype.games import GamePage, Result
@@ -31,15 +32,19 @@ from stonereader.prototype.logs import Deck
 from stonereader.prototype.pages import Card, Page, Row, notice
 from stonereader.prototype.records import Records
 from stonereader.prototype.replays import KINDS, Replays
+from stonereader.prototype.updates import Update
 
 logger = logging.getLogger(__name__)
 
 _user32, _kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
 _TITLE = "StoneReader"
+# What the main window is known by, as its title can change.
+_MARK = "StoneReader's main window"
 NOT_READY = "StoneReader isn't ready yet"
 _MARGIN = 8
 _BUSY = "Another program is using the clipboard. Try again."
 _SOUNDS = "Card &sounds\tCtrl+L"
+_UPDATES = "Check for &updates"
 # Finding sounds is over sooner than this, except after Hearthstone changes.
 _SOON_MS = 300
 _SW_RESTORE = 9
@@ -432,6 +437,9 @@ class MainFrame(wx.Frame):
         self, load: Callable[[], Library], settings: Callable[[], None]
     ) -> None:
         super().__init__(None, title=_TITLE, size=wx.Size(900, 600))
+        _user32.SetPropW(self.GetHandle(), _MARK, 1)
+        # How often it looked for an update, and which of those the title is from.
+        self._looked = self._found = 0
         # What the last load found, for the keys that work in other programs.
         self.library: Library | None = None
         self._load = load
@@ -477,12 +485,125 @@ class MainFrame(wx.Frame):
         self.refresh()
 
     def add_help(self, title: str, page: Callable[[], Page]) -> None:
-        """Offer a page in the Help menu, made fresh each time it's opened."""
+        """Offer a page in the Help menu, made fresh each time it's opened.
+
+        Updates are there too.
+        """
 
         def show() -> None:
             _open(PageFrame(self._tabs, page(), "&Keys"), self._tabs)
 
-        _add_menu(self, "&Help", (title, show))
+        menu = _add_menu(
+            self, "&Help", (title, show), (_UPDATES, self._check_for_updates)
+        )
+        self._update_item = menu.MenuItems[-1]
+
+    def look_for_update(self, is_asked: bool = False) -> None:
+        """Have the title say so if there's a newer version.
+
+        Only if you asked does anything else say what came of it.
+        """
+        self._looked += 1
+        args = self._looked, is_asked
+        threading.Thread(target=self._find_update, args=args, daemon=True).start()
+
+    def _check_for_updates(self) -> None:
+        """Look for a newer version, and say what came of it."""
+        if updates.is_installed():
+            self._show_busy("Checking for updates")
+            self.look_for_update(is_asked=True)
+        else:
+            _say(
+                "This StoneReader runs from its source code, so it can't update itself. "
+                "Only an installed one can."
+            )
+
+    def _show_busy(self, doing: str = "") -> None:
+        """Have the menu say what's going on, in place of offering to check."""
+        self._update_item.SetItemLabel(doing or _UPDATES)
+        self._update_item.Enable(not doing)
+
+    def _find_update(self, number: int, is_asked: bool) -> None:
+        try:
+            update = updates.find()
+        except Exception as exc:  # A dropped connection has many names.
+            logger.warning("could not check for updates: %r", exc)
+            if is_asked:
+                text = f"StoneReader couldn't check for updates: {exc}"
+                wx.CallAfter(self._answer, text)
+        else:
+            wx.CallAfter(self._show_update, update, number, is_asked)
+
+    def _show_update(self, update: Update | None, number: int, is_asked: bool) -> None:
+        """Say what was found in the title. If you asked, offer it or answer too.
+
+        A screen reader says the title each time you come to the window, but not when
+        it changes.
+        """
+        if not self:
+            return
+        if number > self._found:  # A slow one takes nothing back.
+            self._found = number
+            news = f", version {update.version} is available" if update else ""
+            self.SetTitle(_TITLE + news)
+        if is_asked and update:
+            self._when_free(partial(self._offer, update))
+        elif is_asked:
+            self._answer(f"You have the newest StoneReader, {__version__}.")
+
+    def _offer(self, update: Update) -> None:
+        question = (
+            f"StoneReader {update.version} is available. You have {__version__}. "
+            "Download and install it? That can take a few minutes. StoneReader then "
+            "closes, and opens again once the new version is installed."
+        )
+        self._show_busy()
+        if _asks(question) and self:
+            self._show_busy(f"Downloading StoneReader {update.version}")
+            args = (update,)
+            threading.Thread(target=self._download, args=args, daemon=True).start()
+
+    def _download(self, update: Update) -> None:
+        try:
+            installer = updates.download(update)
+        except Exception as exc:
+            logger.exception("could not download an update")
+            wx.CallAfter(self._answer, f"StoneReader couldn't update itself: {exc}")
+        else:
+            wx.CallAfter(self._when_free, partial(self._install, installer))
+
+    def _install(self, installer: Path) -> None:
+        """Make way for the new version."""
+        try:
+            updates.install(installer)
+        except OSError as exc:
+            logger.exception("could not start an installer")
+            self._answer(f"StoneReader couldn't update itself: {exc}")
+        else:
+            self.Close(force=True)
+
+    def _answer(self, text: str) -> None:
+        """Say how it ended, and offer to check again."""
+
+        def answer() -> None:
+            self._show_busy()
+            _say(text)
+
+        self._when_free(answer)
+
+    def _when_free(self, act: Callable[[], None]) -> None:
+        """Do something about an update once you have no dialog open.
+
+        It could take the focus from one, or close it. Nothing happens if you close
+        StoneReader first.
+        """
+        if not self:
+            return
+        # The settings disable this window. Windows' own only disable the one they're from.
+        if self.IsEnabled() and not _has_dialog(self):
+            act()
+        else:
+            wx.CallLater(_SOON_MS, self._when_free, act)
 
     def look_up(self) -> str | Page | Search:
         """Return the card or deck you copied, or an empty search for anything else."""
@@ -969,7 +1090,11 @@ def _has_dialog(main: wx.Window) -> bool:
 
 def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
-    if not _go_to(_user32.FindWindowW(None, _TITLE)):
+    window = 0
+    while window := _user32.FindWindowExW(None, window or None, None, None):
+        if _user32.GetPropW(window, _MARK):
+            break
+    if not _go_to(window):
         _say("StoneReader is already open.")
 
 

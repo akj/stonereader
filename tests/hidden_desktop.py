@@ -189,6 +189,10 @@ class App:
     def main_window_is_minimized(self) -> bool:
         return bool(_user32.IsIconic(self._main))
 
+    def title(self) -> str:
+        """Return the title of the first window there was."""
+        return _text(self._main, 0)
+
     def rows(self) -> int:
         """Return how many rows the list with the focus has."""
         return _user32.SendMessageW(self._focus(), _LB_GETCOUNT, 0, None)
