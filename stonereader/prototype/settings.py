@@ -64,12 +64,15 @@ class Settings:
 def read() -> Settings:
     """Return the settings. Without a file, or with a damaged one, all are as usual.
 
-    While another program keeps the file to itself, this raises OSError.
+    While another program keeps the file to itself, this raises OSError, which says so.
     """
     try:
         return _checked(json.loads(PATH.read_bytes()))
     except FileNotFoundError:  # You haven't changed any yet.
         pass
+    except OSError as exc:
+        why = f"StoneReader can't read your settings right now: {exc}"
+        raise OSError(why) from exc
     except (AttributeError, LookupError, RecursionError, TypeError, ValueError) as exc:
         logger.warning("the settings are damaged: %r", exc)
     return Settings()

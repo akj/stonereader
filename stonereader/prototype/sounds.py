@@ -27,7 +27,6 @@ from stonereader.prototype import settings
 from stonereader.prototype.files import write
 from stonereader.prototype.misnamed import MISNAMED
 from stonereader.prototype.pages import Card
-from stonereader.services._hs_install import detect_install
 
 logger = logging.getLogger(__name__)
 
@@ -173,16 +172,13 @@ _scanning = threading.Lock()
 def _clips(install: Path, stopped: threading.Event) -> dict[str, str]:
     """Return every clip's name, and the bundle it's in."""
     version = hashlib.sha256((install / _VERSION).read_bytes()).hexdigest()[:16]
-    name = f"audio_index_{version}"
-    if install != detect_install():
-        # Two of the same version can differ, such as when one is half installed.
-        name += f"_{hashlib.sha256(str(install).lower().encode()).hexdigest()[:16]}"
-    index = INDEX_DIR / f"{name}.json"
+    # Two installs of a version can differ, such as when one is half installed.
+    folder = hashlib.sha256(str(install).lower().encode()).hexdigest()[:16]
+    index = INDEX_DIR / f"audio_index_{version}_{folder}.json"
     with _scanning:
         try:
             clips = json.loads(index.read_bytes())["clips"]
-            if clips:
-                return {clip["name"]: clip["bundle"] for clip in clips}
+            return {clip["name"]: clip["bundle"] for clip in clips}
         except (OSError, KeyError, TypeError, ValueError):
             pass  # There is none yet, or it was damaged.
         found = {}
@@ -246,7 +242,9 @@ def _decoded(sound: Sound, install: Path) -> bytes:
         for clip in _unity(install)(sound.bundle):
             if clip.peek_name() == sound.clip:
                 return _wav(clip.read())
-    raise FileNotFoundError("Hearthstone doesn't have it any more")
+    # Hearthstone may have changed since it was listed, or you chose another folder.
+    why = "Hearthstone doesn't have it any more. Close this list and open it again"
+    raise FileNotFoundError(why)
 
 
 def _wav(clip: Any) -> bytes:

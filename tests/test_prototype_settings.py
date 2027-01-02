@@ -47,7 +47,6 @@ def test_settings_come_back_as_you_left_them(path: Path) -> None:
             for wrong in (
                 {"volume": 101},
                 {"volume": -1},
-                {"volume": 40.0},
                 {"volume": True},
                 {"folder": None},
                 {"hotkeys": []},

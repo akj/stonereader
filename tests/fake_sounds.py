@@ -59,28 +59,34 @@ class Speakers:
         self._heard = heard
 
     def PlaySoundW(self, wav: bytes | None, _module: None, how: int) -> bool:
-        heard = "stop" if wav is None else f"{_spelled(wav)}, {how}"
+        heard = "stop" if wav is None else f"{_told(wav)}, {how}"
         with self._heard.open("a", encoding="utf-8") as file:
             print(heard, file=file)
         return "Death" not in heard
 
 
+_decoded: list[str] = []
+
+
 def decode(clip: bytes) -> bytes:
-    """Return a real WAV file that spells the clip's name, a letter to a sample."""
+    """Return a real WAV file, whose length is its clip's place among those decoded.
+
+    So it can be told from the others however quiet it is.
+    """
     assert threading.current_thread() is not threading.main_thread()
+    _decoded.append(clip.decode())
     wav = BytesIO()
     with wave.open(wav, "wb") as sound:
         sound.setparams((1, 2, 48_000, 0, "NONE", ""))
-        # The first is for how loud it is, which is the square of the volume.
-        sound.writeframes(array("h", [100 * each for each in (100, *clip)]).tobytes())
+        sound.writeframes(array("h", [10_000] * len(_decoded)).tobytes())
     return wav.getvalue()
 
 
-def _spelled(wav: bytes) -> str:
+def _told(wav: bytes) -> str:
     with wave.open(BytesIO(wav)) as sound:
-        first, *letters = array("h", sound.readframes(sound.getnframes()))
-    name = bytes(round(100 * each / first) for each in letters).decode()
-    return f"{name}, {round(first**0.5)}%"
+        samples = array("h", sound.readframes(sound.getnframes()))
+    # They go by the square of the volume.
+    return f"{_decoded[len(samples) - 1]}, {round(samples[0] ** 0.5)}%"
 
 
 def use(folder: Path) -> None:

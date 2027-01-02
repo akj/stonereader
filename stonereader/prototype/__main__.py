@@ -37,7 +37,7 @@ def _save_new() -> list[Page]:
     try:
         chosen = settings.read()
     except OSError as exc:
-        return [notice(f"StoneReader can't read your settings right now: {exc}")]
+        return [notice(str(exc))]
     if logs := _logs_dir(chosen):
         return save_logs(logs, SAVED_DIR)
     text = (
@@ -72,7 +72,10 @@ def _load() -> Library:
 def _ask(frame: MainFrame, question: Callable[[LiveGame], str | Page]) -> str | Page:
     if frame.library is None:
         return "StoneReader isn't ready yet"
-    chosen = settings.read()
+    try:
+        chosen = settings.read()
+    except OSError as exc:
+        return str(exc)
     logs = _logs_dir(chosen)
     if logs is None:
         return f"Hearthstone has no logs in {chosen.place}"

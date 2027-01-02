@@ -694,7 +694,6 @@ def _choose_hotkeys(session: Path, app: App) -> None:
 
 
 def _reset(app: App) -> None:
-    _open_settings(app)
     app.press_alt("p")
     app.wait_for("&No")
     app.press_alt("y")
@@ -710,23 +709,37 @@ def _put_back(folder: Path, app: App) -> None:
     _open_settings(app)
     app.press(ENTER)
     app.wait_for("Won against Death Knight")
-    # This time it's one of the usual ones, so neither can go back.
+    # This time it's one of the usual ones, so neither can go back. That's only said
+    # once the rest is saved, which a folder in the file's place prevents at first.
     (folder / "taken.txt").write_text("Control+Shift+L")
+    said = folder / "said.txt"
+    _open_settings(app)
+    file.unlink()
+    file.mkdir()
+    _reset(app)
+    app.wait_for("OK")
+    assert "StoneReader could not save your settings: " in said.read_text()
+    assert " stays for " not in said.read_text()
+    app.press(ENTER)
+    app.wait_for(f"Keys to hold for {_DECK}: ")
+    file.rmdir()
     _reset(app)
     app.wait_for("OK")
     app.press(ENTER)
     app.wait_for("Won against Death Knight")
-    assert (folder / "said.txt").read_text().splitlines()[-2:] == [
+    assert said.read_text().splitlines()[-2:] == [
         f"Another program has Control+Shift+L. Control+Shift+P stays for {_DECK}.",
         f"Control+Shift+P is already for {_DECK}. Control+Alt+E stays for {_HAND}.",
     ]
     assert json.loads(file.read_bytes()) == asdict(Settings(hotkeys=chosen))
 
     (folder / "taken.txt").write_text("")
+    _open_settings(app)
     _reset(app)
     app.wait_for("Won against Death Knight")
     assert _held_in_game(folder) == "Control+Shift+L\nControl+Shift+P"
     file.write_text("damaged")
+    _open_settings(app)
     _reset(app)
     app.wait_for("Won against Death Knight")
 
@@ -749,12 +762,13 @@ def _choose_a_folder_and_volume(session: Path, app: App) -> None:
     said = folder / "said.txt"
     install = folder / "Hearthstone"
     # With the settings out of reach, it opens all the same, but not their window.
-    unreadable = "StoneReader can't read your settings right now: "
-    app.wait_for(unreadable)
+    unreadable = app.wait_for("StoneReader can't read your settings right now: ")
+    app.hotkey(1)
+    _wait_until(said.exists)
     app.press_alt("f")
     app.type("t")
     app.wait_for("OK")
-    assert said.read_text().startswith(unreadable)
+    assert said.read_text().splitlines() == [unreadable, unreadable]
     app.press(ENTER)
     app.wait_for(unreadable)
     (folder / "home" / ".stonereader" / "preferences.json").rmdir()
@@ -826,7 +840,7 @@ def test_a_folder_and_volume_you_choose_are_used_at_once(tmp_path: Path) -> None
         "Hearthstone.exe there. Choose the folder that has it, or leave this empty."
     )
 
-    assert (tmp_path / "said.txt").read_text().splitlines()[1:] == [
+    assert (tmp_path / "said.txt").read_text().splitlines()[2:] == [
         "Hearthstone has no logs in Program Files",
         refused,
         "No game is being played",

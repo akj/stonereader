@@ -30,8 +30,7 @@ def open_settings(
         old = settings.read()
     except OSError as exc:
         logger.exception("could not read the settings")
-        why = f"StoneReader can't read your settings right now: {exc}"
-        wx.MessageBox(why, _TITLE, parent=parent)
+        wx.MessageBox(str(exc), _TITLE, parent=parent)
         return
     with _SettingsDialog(parent, old, held, reload) as dialog:
         dialog.ShowModal()
@@ -115,10 +114,8 @@ class _SettingsDialog(wx.Dialog):
             old = self._old.hotkeys[key.name]
             new = replace(new, hotkeys=new.hotkeys | {key.name: old})
             stays.append(f"{why} {old} stays for {key.tells}.")
-        if stays:
-            wx.MessageBox("\n".join(stays), _TITLE, parent=self)
         # Even if nothing is new, this takes the place of a damaged file.
-        self._keep(new, save=True)
+        self._keep(new, save=True, note="\n".join(stays))
 
     def _on_ok(self) -> None:
         # Explorer puts quotes around a path you copy there.
@@ -167,8 +164,11 @@ class _SettingsDialog(wx.Dialog):
                 return key, f"Another program has {hotkey}."
         return None
 
-    def _keep(self, new: Settings, save: bool) -> None:
-        """Save these settings, unless they're the old ones, and use them."""
+    def _keep(self, new: Settings, save: bool, note: str = "") -> None:
+        """Save these settings, unless they're the old ones, and use them.
+
+        The note is only shown once that has worked.
+        """
         try:
             if save:
                 settings.save(new)
@@ -180,6 +180,8 @@ class _SettingsDialog(wx.Dialog):
         self._held.use(new.hotkeys)
         if new.folder != self._old.folder:
             self._reload()
+        if note:
+            wx.MessageBox(note, _TITLE, parent=self)
         self.EndModal(wx.ID_OK)
 
 
