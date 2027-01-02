@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -82,6 +84,13 @@ def test_a_game_is_kept_once_until_you_remove_it(tmp_path: Path) -> None:
     assert file.exists()
 
 
+def _changed(file: Path, old: str, new: str) -> Path:
+    text, found = re.subn(old, new, file.read_text("utf-8"), count=1)
+    assert found
+    file.write_text(text, "utf-8")
+    return file
+
+
 def _half(whole: Path) -> Path:
     data = whole.read_bytes()
     whole.write_bytes(data[: len(data) // 2])
@@ -119,11 +128,26 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "a missing player": lambda path: hdtreplay(
         path, WIN.replace("Player EntityID=2 ", "", 1)
     ),
+    "the same player twice": lambda path: _changed(
+        hsreplay(path, WIN), 'playerID="2"', 'playerID="1"'
+    ),
     "two games": lambda path: hdtreplay(path, TWO),
     "two games without seeds": lambda path: hdtreplay(
         path, TWO.replace("tag=GAME_SEED", "tag=TURN")
     ),
 }
+
+
+def test_the_same_undated_game_from_two_days_is_one_game(tmp_path: Path) -> None:
+    files = [tmp_path / "first.hsreplay", tmp_path / "second.hsreplay"]
+    for day, file in enumerate(files, 1):
+        _changed(hsreplay(file, WIN), r'(<Game\b[^>]*?) ts="[^"]*"', r"\1")
+        os.utime(file, (day * 1_000_000_000, day * 1_000_000_000))
+
+    first, second = (Replays(tmp_path).open(file, CARDS) for file in files)
+
+    assert first == second
+    assert kept(tmp_path) == [first.title]
 
 
 @pytest.mark.parametrize("problem", DAMAGED)

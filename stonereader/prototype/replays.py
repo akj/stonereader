@@ -74,7 +74,8 @@ class Replays:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
         with self._snapshot(path) as (snapshot, copy):
             try:
-                page = _page(snapshot, cards)
+                # Once it's kept, the copy says when it was written.
+                page = _page(copy if _is_whole(copy) else snapshot, cards)
             except Exception as exc:
                 logger.warning("could not read a game in %s: %r", path, exc)
                 raise ValueError("no game StoneReader can read") from exc
@@ -126,9 +127,16 @@ def _name(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:32]
 
 
+def _is_whole(copy: Path) -> bool:
+    """Return whether there's a copy that hasn't been damaged since."""
+    try:
+        return _name(copy) == copy.name
+    except FileNotFoundError:
+        return False
+
+
 def _keep(snapshot: Path, copy: Path) -> None:
-    """Make a snapshot the copy, unless there's one that hasn't been damaged since."""
-    if not copy.exists() or _name(copy) != copy.name:
+    if not _is_whole(copy):
         snapshot.replace(copy)
 
 
@@ -143,8 +151,9 @@ def _page(path: Path, cards: Cards) -> GamePage:
     seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
-    if any(len(tree.packets[0].players) != 2 for tree in log.trees):
-        raise ValueError("a player is missing")
+    for tree in log.trees:
+        if len({player.player_id for player in tree.packets[0].players}) != 2:
+            raise ValueError("these aren't two players")
     # A file that's cut short can still start like a game.
     if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
         raise ValueError("nothing happens in this game")
