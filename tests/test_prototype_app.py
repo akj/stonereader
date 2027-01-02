@@ -1445,7 +1445,8 @@ def test_hearthstones_logs_are_turned_on_and_it_says_so(tmp_path: Path) -> None:
 # The app as if version 1.2.3 were installed, unless the file "source" is there. What
 # GitHub has is in release.json and setup. It doesn't answer while the file "slow" is
 # there. What was fetched, started and asked is written down, and "ended" is there once
-# the app is over. With the file "again", it's started again, and writes down the title of
+# the app is over. While the file "late" is there, so is the first answer, which is
+# late.json. While "dialog" is, one of Windows' own is open. With the file "again", it's started again, and writes down the title of
 # the window that should come forward.
 _INSTALLED = """
 import atexit
@@ -1487,14 +1488,33 @@ def start_again():
         time.sleep(0.05)
     window.show_running()
 
+def wait_without(file):
+    while (folder / file).exists():
+        time.sleep(0.05)
+
+def open_dialog():
+    # What a message box is made of, without its sound.
+    popup_and_visible = 0x80000000 | 0x10000000
+    dialog = real.CreateWindowExW(0, "#32770", "", popup_and_visible, *[0] * 8)
+    note("dialog", "open")
+    def close():
+        wait_without("dialog")
+        wx.CallAfter(real.DestroyWindow, dialog)
+    threading.Thread(target=close, daemon=True).start()
+
 class Answer(io.BytesIO):
     status = 200
 
 def fetch(url, timeout):
     name = "release.json" if url.endswith("/akj/stonereader/releases/latest") else url
+    is_late = (folder / "late").exists() and not (folder / "fetched.txt").exists()
     note("fetched.txt", name)
-    while (folder / "slow").exists():
-        time.sleep(0.05)
+    if is_late:
+        wait_without("late")
+        name = "late.json"
+    if name == "setup" and (folder / "dialog").exists():
+        wx.CallAfter(open_dialog)
+    wait_without("slow")
     return Answer((folder / name).read_bytes())
 
 def tell(text, *how, **more):
@@ -1517,10 +1537,11 @@ __main__.main()
 """
 
 
-def _release(folder: Path, version: str) -> None:
+def _release(folder: Path, version: str, file: str = "release.json") -> None:
     setup = {"name": "StoneReader-Setup.exe", "browser_download_url": "setup"}
+    setup |= {"size": len("the new one")}
     release = {"tag_name": f"v{version}", "assets": [setup]}
-    (folder / "release.json").write_text(json.dumps(release))
+    (folder / file).write_text(json.dumps(release))
 
 
 def _fetched(folder: Path) -> list[str]:
@@ -1552,8 +1573,22 @@ def _update(session: Path, app: App) -> None:
     (folder / "again").touch()
     _wait_until(front.exists)
     _wait_until(lambda: front.read_text() == f"{title}\n")
-    # Enter alone is no.
+
+    def finish_with_settings() -> None:
+        """Have GitHub answer while the settings are open, which nothing disturbs."""
+        _open_settings(app)
+        app.heard.clear()
+        (folder / "slow").unlink()
+        app.stays_quiet()
+        # With Enter, its own OK would be heard too.
+        app.press(TAB, SHIFT)
+        app.wait_for("Cancel")
+        app.press(ENTER)
+
+    (folder / "slow").touch()
     _check_for_updates(app)
+    finish_with_settings()
+    # Enter alone is no.
     app.wait_for("&No")
     app.press(ENTER)
     app.wait_for("Won against Death Knight")
@@ -1561,7 +1596,9 @@ def _update(session: Path, app: App) -> None:
     for problem in range(2):
         _check_for_updates(app)
         app.wait_for("&No")
+        (folder / "slow").touch()
         app.press_alt("y")
+        finish_with_settings()
         app.wait_for("OK")
         app.press(ENTER)
         app.wait_for("")
@@ -1570,18 +1607,16 @@ def _update(session: Path, app: App) -> None:
     (folder / "blocked").unlink()
     _check_for_updates(app)
     app.wait_for("&No")
-    (folder / "slow").touch()
+    # It waits for a message too, whichever window that's from.
+    (folder / "dialog").touch()
+    (folder / "setup").write_text("the 2nd one")
     app.press_alt("y")
-    # It waits for you to finish with the settings.
-    _open_settings(app)
-    (folder / "setup").write_text("the newest")
-    (folder / "slow").unlink()
+    _wait_until(lambda: (folder / "dialog").read_text() == "open\n")
     setup = folder / "StoneReader update" / "StoneReader-Setup.exe"
-    _wait_until(lambda: setup.read_text() == "the newest")
-    app.heard.clear()
-    app.stays_quiet()
+    _wait_until(lambda: setup.read_text() == "the 2nd one")
+    time.sleep(0.7)  # It looks again every 0.3 seconds.
     assert not (folder / "started.txt").exists()
-    app.press(ENTER)
+    (folder / "dialog").unlink()
     _wait_until((folder / "ended").exists)
 
 
@@ -1594,7 +1629,7 @@ def test_an_update_is_in_the_title_and_installed_only_if_you_say_yes(
 
     run(tmp_path, _update, ("-c", _INSTALLED, str(tmp_path)))
 
-    assert (tmp_path / "started.txt").read_text() == "the newest /SILENT\n"
+    assert (tmp_path / "started.txt").read_text() == "the 2nd one /SILENT\n"
     asked = (tmp_path / "asked.txt").read_text().splitlines()
     question = (
         "StoneReader 99.0.0 is available. You have 1.2.3. Download and install it? "
@@ -1647,6 +1682,28 @@ def test_the_title_says_what_was_last_found_and_asking_always_answers(
     for failed in (asked[0], asked[3]):
         assert failed.startswith("StoneReader couldn't check for updates: [Errno 2]")
     assert asked[4] == "You have the newest StoneReader, 1.2.3."
+
+
+def _ask_before_the_first_answer(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: _fetched(folder) == ["release.json"])
+    _check_for_updates(app)
+    app.wait_for("&No")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    app.heard.clear()
+    (folder / "late").unlink()
+    app.stays_quiet()
+    assert app.title() == "StoneReader, version 99.0.0 is available"
+
+
+def test_a_slow_check_takes_back_nothing_found_since(tmp_path: Path) -> None:
+    _release(tmp_path, "99.0.0")
+    _release(tmp_path, "1.2.3", "late.json")
+    (tmp_path / "late").touch()
+
+    run(tmp_path, _ask_before_the_first_answer, ("-c", _INSTALLED, str(tmp_path)))
 
 
 def _close_while_downloading(session: Path, app: App) -> None:

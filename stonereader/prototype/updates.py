@@ -23,10 +23,11 @@ _LATEST = "https://api.github.com/repos/akj/stonereader/releases/latest"
 
 @dataclass(frozen=True)
 class Update:
-    """A newer version, such as 1.2.3, and where its installer is."""
+    """A newer version, such as 1.2.3, where its installer is, and how many bytes."""
 
     version: str
     installer: str
+    size: int
 
 
 def is_installed() -> bool:
@@ -50,13 +51,15 @@ def find() -> Update | None:
         return None
     for asset in release["assets"]:
         if asset["name"].endswith("-Setup.exe"):
-            return Update(version, asset["browser_download_url"])
+            return Update(version, asset["browser_download_url"], asset["size"])
     raise LookupError(f"version {version} has no installer yet")
 
 
 def download(update: Update) -> Path:
     """Download the installer. One that breaks off is an error, and isn't kept."""
     installer = _fetch(update.installer, timeout=30)
+    if len(installer) != update.size:
+        raise OSError(f"{len(installer)} of {update.size} bytes arrived")
     # It's in the same place each time, so that old ones don't pile up.
     path = Path(tempfile.gettempdir(), "StoneReader update", "StoneReader-Setup.exe")
     write(path, installer)

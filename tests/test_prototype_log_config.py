@@ -59,6 +59,9 @@ def test_without_a_file_only_the_logs_it_reads_are_turned_on(path: Path) -> None
         b"[Power]\nFilePrinting=0\nVerbose=1\n[Decks]\nX=1\n[Power]\nFilePrinting=1\n"
         b"[Decks]\nFilePrinting=1",
         NEW.decode().encode("utf-16"),
+        # Every space Hearthstone passes over ends Power here.
+        '[Power]\nFilePrinting=1\nVerbose=\u2009"\xa01"\xa0\n\xa0[Zone]\u3000\nFilePrinting=0\n'
+        "\x85[Decks]\n\u2028FilePrinting\u1680=1".encode(),
     ],
 )
 def test_a_file_that_is_right_is_not_touched(path: Path, right: bytes) -> None:
@@ -121,10 +124,23 @@ def test_a_file_that_is_right_is_not_touched(path: Path, right: bytes) -> None:
             b"[Power]\r\nFilePrinting = True\r\nVerbose = True\r\n",
             id="marked as UTF-8",
         ),
-        pytest.param(
-            "[Zone]\r\n".encode("utf-16"),
-            ("[Zone]\r\n\r\n" + NEW.decode()).encode("utf-16"),
-            id="UTF-16",
+        # Hearthstone reads these too.
+        *(
+            pytest.param(
+                "\ufeff[Zone]\r\n".encode(code),
+                f"\ufeff[Zone]\r\n\r\n{NEW.decode()}".encode(code),
+                id=code,
+            )
+            for code in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+        ),
+        # These aren't spaces to it, so the last line is about Power.
+        *(
+            pytest.param(
+                f"{NEW.decode()}[Power]\r\n{mark}[Zone]\r\nVerbose=0\r\n".encode(),
+                f"{NEW.decode()}[Power]\r\n{mark}[Zone]\r\nVerbose= True\r\n".encode(),
+                id=f"no space {ord(mark):x}",
+            )
+            for mark in "\x1c\u200b\ufeff"
         ),
     ],
 )

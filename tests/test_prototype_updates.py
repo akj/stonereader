@@ -8,14 +8,19 @@ from collections.abc import Iterator
 from pathlib import Path
 from socketserver import BaseRequestHandler, TCPServer
 from threading import Thread
+from typing import Any
 
 import pytest
 
 from stonereader.prototype import updates
 from stonereader.prototype.updates import Update
 
-SETUP = {"name": "StoneReader-0.10.0-Setup.exe", "browser_download_url": "the setup"}
-NOTES = {"name": "notes.txt", "browser_download_url": "the notes"}
+SETUP: dict[str, Any] = {
+    "name": "StoneReader-0.10.0-Setup.exe",
+    "browser_download_url": "the setup",
+}
+SETUP |= {"size": 7}
+NOTES = {"name": "notes.txt", "browser_download_url": "the notes", "size": 5}
 
 
 class _GitHub(TCPServer):
@@ -50,14 +55,14 @@ def _http(body: bytes, status: str = "200 OK", size: int | None = None) -> bytes
     return f"HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n".encode() + body
 
 
-def _release(tag: str, *assets: dict[str, str]) -> bytes:
+def _release(tag: str, *assets: dict[str, Any]) -> bytes:
     return _http(json.dumps({"tag_name": tag, "assets": assets}).encode())
 
 
 def test_a_newer_release_is_an_update_with_its_installer(github: _GitHub) -> None:
     github.answer = _release("v0.10.0", NOTES, SETUP)
 
-    assert updates.find() == Update("0.10.0", "the setup")
+    assert updates.find() == Update("0.10.0", "the setup", 7)
 
 
 @pytest.mark.parametrize("tag", ["v0.9.0", "v0.8.11"])
@@ -95,7 +100,7 @@ def test_without_a_connection_it_says_so_first(monkeypatch: pytest.MonkeyPatch) 
     nowhere = "http://nowhere.invalid/"
     monkeypatch.setattr(updates, "_LATEST", nowhere)
 
-    for ask in (updates.find, lambda: updates.download(Update("0.10.0", nowhere))):
+    for ask in (updates.find, lambda: updates.download(Update("0.10.0", nowhere, 7))):
         with pytest.raises(OSError, match=r"^GitHub can't be reached \("):
             ask()
 
@@ -104,10 +109,12 @@ def test_only_a_whole_installer_is_kept(
     github: _GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    update = Update("0.10.0", github.url)
+    update = Update("0.10.0", github.url, size=7)
     for part, why in (
         (_http(b"half", size=8), "IncompleteRead"),
         (_http(b"half", "206 Partial Content"), "GitHub's answer was 206"),
+        # It doesn't say how long it is, so only GitHub's own number tells.
+        (b"HTTP/1.1 200 OK\r\n\r\nhalf", "4 of 7 bytes arrived"),
     ):
         github.answer = part
         with pytest.raises(Exception, match=why):
