@@ -150,8 +150,12 @@ class Table:
 
     def turn(self, mine: bool) -> int:
         """Return how many turns a player has had, with the one they're in."""
-        # Hearthstone didn't always number each player's own.
-        return self.players[mine].tag(GameTag.TURN) or len(self.turns[mine])
+        if own := self.players[mine].tag(GameTag.TURN):
+            return own
+        # Hearthstone didn't always number those. A card or a puzzle can take the game
+        # back to an earlier turn, and then the later ones don't count.
+        now = self.game.tag(GameTag.TURN)
+        return sum(turn <= now for turn in self.turns[mine])
 
     def entity(self, entity: Any) -> Entity:
         number = entity_id(entity)
@@ -234,9 +238,7 @@ class Table:
             # A log can start late. Before that, the two of you took turns.
             self.turns[mine] = {*range(now, 0, -2)}
             self.turns[not mine] = {*range(now - 1, 0, -2)}
-        # A card or a puzzle can take the game back to an earlier turn.
-        earlier = {turn for turn in self.turns[mine] if turn < now}
-        self.turns[mine] = earlier | {now}
+        self.turns[mine].add(now)
 
     def apply(self, packet: Any) -> list[Fact]:
         """Update the table from one packet that isn't a block."""

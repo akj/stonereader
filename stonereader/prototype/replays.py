@@ -188,7 +188,8 @@ def _mode(log: GameLog) -> GameType:
 def _is_news(packet: Any) -> bool:
     """Return whether a card is played, an attack is over or the game ends here."""
     return any(
-        each.ended and each.type in (BlockType.PLAY, BlockType.ATTACK)
+        # The XML ones all say they're over, even if they stop right there.
+        each.ended and each.packets and each.type in (BlockType.PLAY, BlockType.ATTACK)
         if isinstance(each, Block)
         else isinstance(each, TagChange)
         and each.tag == GameTag.PLAYSTATE

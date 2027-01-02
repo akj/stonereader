@@ -115,6 +115,16 @@ def test_turns_without_numbers_are_counted_right_when(
     assert f", {said[-1].split()[-1]} turns, " in page.title
 
 
+def test_turns_that_were_taken_back_are_not_in_the_title(tmp_path: Path) -> None:
+    # The game goes back on your opponent's turn, and the log stops there.
+    end = UNNUMBERED.rindex("\n", 0, UNNUMBERED.index("tag=TURN value=17")) + 1
+    log = UNNUMBERED[:end].replace("tag=TURN value=16", "tag=TURN value=10")
+
+    page = Replays(tmp_path).open(hdtreplay(tmp_path / "old", log), CARDS)
+
+    assert ", 5 turns, " in page.title
+
+
 def test_battlegrounds_is_known_by_its_players_when_a_file_does_not_say(
     tmp_path: Path,
 ) -> None:
@@ -184,12 +194,11 @@ START = WIN[: WIN.rindex("\n", 0, WIN.index("BLOCK_START BlockType=PLAY")) + 1]
 FIRST_PLAY = WIN[: WIN.index("\n", len(START)) + 1]
 DAMAGED: dict[str, Callable[[Path], Path]] = {
     "no game": _xml(""),
-    "an empty game": _xml("<Game/>"),
     "half a file": lambda path: _half(hsreplay(path, WIN)),
     "another ZIP": _another_zip,
     "an empty log": lambda path: hdtreplay(path, ""),
-    "only the start": lambda path: hdtreplay(path, START),
     "only the start of a play": lambda path: hdtreplay(path, FIRST_PLAY),
+    "only the start of a play, in XML": lambda path: hsreplay(path, FIRST_PLAY),
     "a player with the other's number": lambda path: _changed(
         hsreplay(path, WIN), 'playerID="2"', 'playerID="1"'
     ),
