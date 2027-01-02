@@ -5,34 +5,55 @@ from __future__ import annotations
 import ctypes
 import logging
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 
 import wx
 
 from stonereader.prototype import settings
-from stonereader.prototype.keys import GameKeys
+from stonereader.prototype.keys import GameKeys, Key
 from stonereader.prototype.settings import HOLD, PRESS, Settings
 
 logger = logging.getLogger(__name__)
 
 _user32 = ctypes.WinDLL("user32")
+_TITLE = "Settings"
 _MARGIN = 8
 _GWL_STYLE, _TBS_DOWNISLEFT = -16, 0x400
 
 
-class SettingsDialog(wx.Dialog):
+def open_settings(
+    parent: wx.Window, held: GameKeys, reload: Callable[[], None]
+) -> None:
+    """Show the settings window, unless it can't tell what you chose before."""
+    try:
+        old = settings.read()
+    except OSError as exc:
+        logger.exception("could not read the settings")
+        why = f"StoneReader can't read your settings right now: {exc}"
+        wx.MessageBox(why, _TITLE, parent=parent)
+        return
+    with _SettingsDialog(parent, old, held, reload) as dialog:
+        dialog.ShowModal()
+
+
+class _SettingsDialog(wx.Dialog):
     """The hotkeys, Hearthstone's folder and the volume of card sounds."""
 
     def __init__(
-        self, parent: wx.Window, held: GameKeys, reload: Callable[[], None]
+        self,
+        parent: wx.Window,
+        old: Settings,
+        held: GameKeys,
+        reload: Callable[[], None],
     ) -> None:
-        super().__init__(parent, title="Settings")
+        super().__init__(parent, title=_TITLE)
+        self._old = old
         self._held = held
         self._reload = reload
-        self._old = settings.read()
         self._grid = wx.FlexGridSizer(2, _MARGIN, _MARGIN)
         self._choices: dict[str, tuple[wx.Choice, wx.Choice]] = {}
-        for key in held.keys:
+        for key in held.keys.values():
             hold, _, press = self._old.hotkeys[key.name].rpartition("+")
             self._choices[key.name] = (
                 self._add_choice(f"Keys to hold for {key.tells}", HOLD, hold),
@@ -86,8 +107,18 @@ class SettingsDialog(wx.Dialog):
     def _reset(self) -> None:
         question = "Put the hotkeys, the folder and the volume back to normal?"
         style = wx.YES_NO | wx.NO_DEFAULT
-        if wx.MessageBox(question, self.Title, style, parent=self) == wx.YES:
-            self._keep(Settings())
+        if wx.MessageBox(question, _TITLE, style, parent=self) != wx.YES:
+            return
+        new, stays = Settings(), []
+        while clash := self._clash(new):
+            key, why = clash
+            old = self._old.hotkeys[key.name]
+            new = replace(new, hotkeys=new.hotkeys | {key.name: old})
+            stays.append(f"{why} {old} stays for {key.tells}.")
+        if stays:
+            wx.MessageBox("\n".join(stays), _TITLE, parent=self)
+        # Even if nothing is new, this takes the place of a damaged file.
+        self._keep(new, save=True)
 
     def _on_ok(self) -> None:
         # Explorer puts quotes around a path you copy there.
@@ -103,24 +134,15 @@ class SettingsDialog(wx.Dialog):
         if refused := self._refused(new):
             control, why = refused
             control.SetFocus()  # First, so that the message goes back to it.
-            wx.MessageBox(why, self.Title, parent=self)
+            wx.MessageBox(why, _TITLE, parent=self)
         else:
-            self._keep(new)
+            self._keep(new, save=new != self._old)
 
     def _refused(self, new: Settings) -> tuple[wx.Window, str] | None:
-        """Say what won't work, and where it is. What you left alone isn't tried."""
-        for key in self._held.keys:
-            hotkey, old = new.hotkeys[key.name], self._old.hotkeys[key.name]
-            if hotkey == old:
-                continue
-            tells = [k.tells for k in self._held.keys if new.hotkeys[k.name] == hotkey]
-            tells.remove(key.tells)
-            if tells:
-                why = f"{hotkey} is already for {tells[0]}."
-            elif not self._held.is_free(hotkey):
-                why = f"Another program has {hotkey}."
-            else:
-                continue
+        """Say what won't work, and where it is. A folder you left alone is fine."""
+        if clash := self._clash(new):
+            key, why = clash
+            old = self._old.hotkeys[key.name]
             rest = f"Choose another for {key.tells}, or Cancel to keep {old}."
             return self._choices[key.name][1], f"{why} {rest}"
         if not new.folder or new.folder == self._old.folder:
@@ -132,15 +154,28 @@ class SettingsDialog(wx.Dialog):
             "Choose the folder that has it, or leave this empty."
         )
 
-    def _keep(self, new: Settings) -> None:
-        """Save what you changed, and use it from now on."""
+    def _clash(self, new: Settings) -> tuple[Key, str] | None:
+        """Return a hotkey you can't have, and why. One you left alone is fine."""
+        for key in self._held.keys.values():
+            hotkey = new.hotkeys[key.name]
+            if hotkey == self._old.hotkeys[key.name]:
+                continue
+            for other in self._held.keys.values():
+                if other is not key and new.hotkeys[other.name] == hotkey:
+                    return key, f"{hotkey} is already for {other.tells}."
+            if not self._held.is_free(hotkey):
+                return key, f"Another program has {hotkey}."
+        return None
+
+    def _keep(self, new: Settings, save: bool) -> None:
+        """Save these settings, unless they're the old ones, and use them."""
         try:
-            if new != self._old:
+            if save:
                 settings.save(new)
         except OSError as exc:
             logger.exception("could not save the settings")
             why = f"StoneReader could not save your settings: {exc}"
-            wx.MessageBox(why, self.Title, parent=self)
+            wx.MessageBox(why, _TITLE, parent=self)
             return
         self._held.use(new.hotkeys)
         if new.folder != self._old.folder:

@@ -55,7 +55,7 @@ class GameKeys:
     ) -> None:
         # wx has its own way to do this, but it drops the part about once.
         self._window = frame.GetHandle()
-        self.keys = keys
+        self.keys = dict(enumerate(keys, 1))
         self._hotkeys = hotkeys
         self._say = say
         self._show = show
@@ -79,7 +79,7 @@ class GameKeys:
             return
         self._held = True
         taken = []
-        for number, key in enumerate(self.keys, 1):
+        for number, key in self.keys.items():
             hotkey = self._hotkeys[key.name]
             if not self._take(number, hotkey):
                 taken.append(hotkey)
@@ -97,13 +97,14 @@ class GameKeys:
     def use(self, hotkeys: dict[str, str]) -> None:
         """Hold these instead, from the next time you're in Hearthstone."""
         self._let_go()
+        same = {each for name, each in hotkeys.items() if each == self._hotkeys[name]}
+        self._taken = [hotkey for hotkey in self._taken if hotkey in same]
         self._hotkeys = hotkeys
-        self._taken = [hotkey for hotkey in self._taken if hotkey in hotkeys.values()]
 
     def page(self) -> Page:
         """List the keys, and say if another program has one."""
         rows = []
-        for key in self.keys:
+        for key in self.keys.values():
             hotkey = self._hotkeys[key.name]
             text = f"{hotkey}: {key.tells}"
             if hotkey in self._taken:
@@ -116,7 +117,7 @@ class GameKeys:
         return bool(_user32.RegisterHotKey(self._window, number, how | _ONCE, key))
 
     def _let_go(self) -> None:
-        for number in range(1, len(self.keys) + 1):
+        for number in self.keys:
             _user32.UnregisterHotKey(self._window, number)
         self._held = False
 
@@ -125,8 +126,11 @@ class GameKeys:
         event.Skip()
 
     def _on_key(self, event: wx.KeyEvent) -> None:
+        key = self.keys.get(event.GetId())
+        if key is None:
+            return  # It was only being tried.
         try:
-            answer = self.keys[event.GetId() - 1].answer()
+            answer = key.answer()
         except Exception:
             logger.exception("could not answer a key")
             answer = "StoneReader couldn't read this game"

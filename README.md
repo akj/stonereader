@@ -80,8 +80,9 @@ Settings in the File menu has three things you can change:
 - **Volume of card sounds:** how loud StoneReader plays them. Windows, your screen
   reader and Hearthstone stay as loud as they are.
 
-"Put everything back to normal" undoes all three. What you chose is kept in
-`.stonereader\preferences.json` in your user folder.
+"Put everything back to normal" undoes all three. If another program has a hotkey's
+usual keys by now, StoneReader says so, and that hotkey stays as it is. What you chose
+is kept in `.stonereader\preferences.json` in your user folder.
 
 ### Card sounds
 

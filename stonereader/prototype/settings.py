@@ -62,13 +62,16 @@ class Settings:
 
 
 def read() -> Settings:
-    """Return the settings. Without a file, or with a damaged one, all are as usual."""
+    """Return the settings. Without a file, or with a damaged one, all are as usual.
+
+    While another program keeps the file to itself, this raises OSError.
+    """
     try:
         return _checked(json.loads(PATH.read_bytes()))
     except FileNotFoundError:  # You haven't changed any yet.
         pass
-    except (OSError, LookupError, TypeError, ValueError) as exc:
-        logger.warning("could not read the settings: %r", exc)
+    except (AttributeError, LookupError, RecursionError, TypeError, ValueError) as exc:
+        logger.warning("the settings are damaged: %r", exc)
     return Settings()
 
 
@@ -78,15 +81,22 @@ def save(settings: Settings) -> None:
 
 def _checked(saved: Any) -> Settings:
     """Return the saved settings, or raise an error if one isn't what it should be."""
-    hotkeys = _usual_hotkeys() | saved["hotkeys"]
+    usual = _usual_hotkeys()
+    # An older or a newer StoneReader may know of other hotkeys.
+    hotkeys = {name: each for name, each in saved["hotkeys"].items() if name in usual}
     folder, volume = saved["folder"], saved["volume"]
-    if (
+    if not (
         all(hotkey in HOTKEYS for hotkey in hotkeys.values())
         # Each tells you something else, so no two are the same.
-        and len(set(hotkeys.values())) == len(_usual_hotkeys())
+        and len(set(hotkeys.values())) == len(hotkeys)
         and isinstance(folder, str)
         and type(volume) is int
         and 0 <= volume <= 100
     ):
-        return Settings(hotkeys, folder, volume)
-    raise ValueError(f"these aren't settings: {saved}")
+        raise ValueError(f"these aren't settings: {saved}")
+    for name in usual:
+        if name not in hotkeys:
+            # You may have chosen its usual keys for another.
+            keys = usual[name], *HOTKEYS
+            hotkeys[name] = next(key for key in keys if key not in hotkeys.values())
+    return Settings(hotkeys, folder, volume)

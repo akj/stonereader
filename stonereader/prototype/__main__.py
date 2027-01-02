@@ -18,7 +18,7 @@ from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.pages import Page, notice
 from stonereader.prototype.replays import Replays
 from stonereader.prototype.settings import Settings
-from stonereader.prototype.settings_window import SettingsDialog
+from stonereader.prototype.settings_window import open_settings
 from stonereader.prototype.window import Library, MainFrame, show_running
 from stonereader.services._logging_config import configure_logging
 
@@ -32,17 +32,30 @@ def _logs_dir(chosen: Settings) -> Path | None:
     return logs if logs and logs.is_dir() else None
 
 
+def _save_new() -> list[Page]:
+    """Save what Hearthstone has a log for, or say why that can't be done."""
+    try:
+        chosen = settings.read()
+    except OSError as exc:
+        return [notice(f"StoneReader can't read your settings right now: {exc}")]
+    if logs := _logs_dir(chosen):
+        return save_logs(logs, SAVED_DIR)
+    text = (
+        f"Hearthstone has no logs in {chosen.place}, so there's nothing new to "
+        "save. If it's somewhere else, choose its folder in Settings"
+    )
+    return [notice(text)]
+
+
+def _hotkeys() -> dict[str, str]:
+    try:
+        return settings.read().hotkeys
+    except OSError:  # The games list says so. Better the usual ones than none.
+        return Settings().hotkeys
+
+
 def _load() -> Library:
-    chosen = settings.read()
-    logs = _logs_dir(chosen)
-    if logs is None:
-        text = (
-            f"Hearthstone has no logs in {chosen.place}, so there's nothing new to "
-            "save. If it's somewhere else, choose its folder in Settings"
-        )
-        problems = [notice(text)]
-    else:
-        problems = save_logs(logs, SAVED_DIR)
+    problems = _save_new()
     cards = load_cards()
     decks = load_decks(SAVED_DIR, cards, load_results(SAVED_DIR, cards))
     kept = Kept(HOME)
@@ -80,12 +93,7 @@ def main() -> None:
     if only.IsAnotherRunning():
         show_running()
         return
-
-    def open_settings() -> None:
-        with SettingsDialog(frame, held, frame.reload) as dialog:
-            dialog.ShowModal()
-
-    frame = MainFrame(_load, open_settings)
+    frame = MainFrame(_load, lambda: open_settings(frame, held, frame.reload))
     hand = partial(_ask, frame, opponent_hand)
     keys = [
         Key("deck", "the cards left in your deck", partial(_ask, frame, deck_left)),
@@ -94,7 +102,7 @@ def main() -> None:
     held = GameKeys(
         frame,
         keys,
-        settings.read().hotkeys,
+        _hotkeys(),
         speaker(),
         frame.show_over_game,
         in_hearthstone,

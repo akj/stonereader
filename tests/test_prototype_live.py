@@ -332,6 +332,10 @@ def test_keys_are_held_only_in_hearthstone(
     press(windows, frame, "Control+Shift+L")
     press(windows, frame, "Control+Alt+F11")
     press(windows, frame, "Alt+Shift+7")
+    for number in (0, 0xBFFF):  # No key has these.
+        windows.held[number] = "stray"
+    press(windows, frame, "stray")
+    del windows.held[0], windows.held[0xBFFF]
     where[0] = "Notepad"
     press(windows, frame, "Control+Shift+L")
     held.check()
@@ -371,10 +375,13 @@ def test_a_key_another_program_has_is_told_once_and_listed(
         "Control+Alt+F5: turn. Another program has this key",
     ]
     assert windows.held == {2: "Control+Shift+H"}
-    # It was free again when you went back to it.
-    held.use(chosen | {"deck": "Control+Alt+L"})
-    held.use(chosen)
-    assert held.page().rows[0].text == "Control+Shift+L: deck"
+    # To give it to another, you tried it, and it was free by then.
+    held.use(chosen | {"deck": "Control+Shift+H", "hand": "Control+Shift+L"})
+    assert [row.text for row in held.page().rows] == [
+        "Control+Shift+H: deck",
+        "Control+Shift+L: hand",
+        "Control+Alt+F5: turn. Another program has this key",
+    ]
     frame.Destroy()
 
 

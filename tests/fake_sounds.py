@@ -71,7 +71,7 @@ def decode(clip: bytes) -> bytes:
     wav = BytesIO()
     with wave.open(wav, "wb") as sound:
         sound.setparams((1, 2, 48_000, 0, "NONE", ""))
-        # The first is for how loud it is. Scaled, each is a whole number still.
+        # The first is for how loud it is, which is the square of the volume.
         sound.writeframes(array("h", [100 * each for each in (100, *clip)]).tobytes())
     return wav.getvalue()
 
@@ -79,8 +79,8 @@ def decode(clip: bytes) -> bytes:
 def _spelled(wav: bytes) -> str:
     with wave.open(BytesIO(wav)) as sound:
         first, *letters = array("h", sound.readframes(sound.getnframes()))
-    volume = first // 100
-    return f"{bytes(each // volume for each in letters).decode()}, {volume}%"
+    name = bytes(round(100 * each / first) for each in letters).decode()
+    return f"{name}, {round(first**0.5)}%"
 
 
 def use(folder: Path) -> None:

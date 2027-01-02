@@ -27,6 +27,7 @@ from stonereader.prototype import settings
 from stonereader.prototype.files import write
 from stonereader.prototype.misnamed import MISNAMED
 from stonereader.prototype.pages import Card
+from stonereader.services._hs_install import detect_install
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def find(cards: tuple[Card, ...], stopped: threading.Event) -> list[Sound]:
     if not cards:
         return [Sound("Select a card first")]
     try:
-        install = _install()
+        install = _install(settings.read())
     except FileNotFoundError as exc:
         return [Sound(str(exc))]
     clips = _clips(install, stopped)
@@ -86,8 +87,7 @@ def find(cards: tuple[Card, ...], stopped: threading.Event) -> list[Sound]:
     return found
 
 
-def _install() -> Path:
-    chosen = settings.read()
+def _install(chosen: settings.Settings) -> Path:
     install = chosen.install()
     if install is None or not (install / _VERSION).is_file():
         where = f"which isn't in {chosen.place}"
@@ -173,7 +173,11 @@ _scanning = threading.Lock()
 def _clips(install: Path, stopped: threading.Event) -> dict[str, str]:
     """Return every clip's name, and the bundle it's in."""
     version = hashlib.sha256((install / _VERSION).read_bytes()).hexdigest()[:16]
-    index = INDEX_DIR / f"audio_index_{version}.json"
+    name = f"audio_index_{version}"
+    if install != detect_install():
+        # Two of the same version can differ, such as when one is half installed.
+        name += f"_{hashlib.sha256(str(install).lower().encode()).hexdigest()[:16]}"
+    index = INDEX_DIR / f"{name}.json"
     with _scanning:
         try:
             clips = json.loads(index.read_bytes())["clips"]
@@ -233,11 +237,15 @@ def warm_up() -> None:
 
 def decode(sound: Sound) -> bytes:
     """Return a sound as a WAV file, as loud as you chose, without playing it."""
-    install = _install()
+    chosen = settings.read()
+    return _quieter(_decoded(sound, _install(chosen)), chosen.volume)
+
+
+def _decoded(sound: Sound, install: Path) -> bytes:
     with _decoding:
         for clip in _unity(install)(sound.bundle):
             if clip.peek_name() == sound.clip:
-                return _quieter(_wav(clip.read()), settings.read().volume)
+                return _wav(clip.read())
     raise FileNotFoundError("Hearthstone doesn't have it any more")
 
 
@@ -268,12 +276,18 @@ def _quieter(wav: bytes, volume: int) -> bytes:
         return wav
     with wave.open(BytesIO(wav)) as sound:
         about = sound.getparams()
-        samples = array("h", sound.readframes(about.nframes))  # All are 16-bit.
-    scaled = array("h", [int(sample * volume / 100) for sample in samples])
+        frames = sound.readframes(about.nframes)
+    if volume:
+        # Samples half the size still sound nearly as loud, so it goes by the square.
+        loudness = (volume / 100) ** 2
+        samples = array("h", frames)  # All of Hearthstone's are 16-bit.
+        frames = array("h", [int(each * loudness) for each in samples]).tobytes()
+    else:
+        frames = bytes(len(frames))
     quieter = BytesIO()
     with wave.open(quieter, "wb") as sound:
         sound.setparams(about)
-        sound.writeframes(scaled.tobytes())
+        sound.writeframes(frames)
     return quieter.getvalue()
 
 

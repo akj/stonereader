@@ -218,14 +218,23 @@ def test_a_row_without_a_card_and_a_computer_without_hearthstone_say_so(
 
 
 def test_sounds_come_from_the_folder_you_chose_and_no_other(
-    program_files: Path,
+    program_files: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_hearthstone(program_files, "AT_041_Play")
+    monkeypatch.setattr(sounds, "_wav", lambda clip: clip)
+    usual = write_hearthstone(program_files, "AT_041_Play")
+    assert find("AT_041") == ["Play"]
+
+    # It's the same version, but only half installed.
     install = write_hearthstone(program_files / "Games", "AT_041_Death")
-    (install / "Hearthstone_Data" / "globalgamemanagers").write_text("version 2")
     settings.save(Settings(folder=str(install)))
     found = sounds.find(CARDS.about("AT_041"), Event())
     assert [sound.text for sound in found] == ["Death"]
+    assert sounds.decode(found[0]) == b"AT_041_Death"
+
+    settings.save(Settings(folder=str(usual).upper()))
+    assert find("AT_041") == ["Play"]
+    assert len([*(program_files / "index").iterdir()]) == 2
+    settings.save(Settings(folder=str(install)))
 
     (install / "Hearthstone_Data" / "globalgamemanagers").unlink()
 
@@ -235,7 +244,7 @@ def test_sounds_come_from_the_folder_you_chose_and_no_other(
         sounds.decode(found[0])
 
 
-def test_the_volume_makes_every_sample_quieter(
+def test_the_volume_makes_every_sample_quieter_by_its_square(
     program_files: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_hearthstone(program_files, "AT_041_Play")
@@ -247,11 +256,11 @@ def test_the_volume_makes_every_sample_quieter(
     [play] = sounds.find(CARDS.about("AT_041"), Event())
     assert sounds.decode(play) == recorded.getvalue()
 
-    settings.save(Settings(volume=25))
-
-    with wave.open(BytesIO(sounds.decode(play))) as sound:
-        assert sound.getparams()[:4] == (2, 2, 44_100, 2)
-        assert struct.unpack("<4h", sound.readframes(2)) == (8191, -8192, 100, 0)
+    for volume, samples in ((50, (8191, -8192, 100, 0)), (0, (0, 0, 0, 0))):
+        settings.save(Settings(volume=volume))
+        with wave.open(BytesIO(sounds.decode(play))) as sound:
+            assert sound.getparams()[:4] == (2, 2, 44_100, 2)
+            assert struct.unpack("<4h", sound.readframes(2)) == samples
 
 
 def test_bundles_are_read_once_for_each_version_of_hearthstone(

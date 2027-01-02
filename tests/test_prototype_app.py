@@ -566,8 +566,8 @@ def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) ->
 
 
 # The app with keys, a voice, a folder picker and sounds that are all pretend. You're in
-# Hearthstone while the file "playing" is there. Another program has one hotkey. What's
-# said is written down, and so is each message box.
+# Hearthstone while the file "playing" is there. What's said is written down, and so is
+# each message box.
 _TO_SET_UP = """
 import sys
 import time
@@ -578,7 +578,7 @@ from tests import fake_hotkeys, fake_sounds
 
 folder = Path(sys.argv[1])
 fake_sounds.use(folder)
-keys._user32 = fake_hotkeys.Windows("Control+Alt+D", held=folder / "held.txt")
+keys._user32 = fake_hotkeys.Windows(folder=folder)
 settings_window._choose_folder = lambda _parent, _start: str(folder / "Hearthstone")
 load, show = __main__.load_cards, wx.MessageBox
 
@@ -665,35 +665,77 @@ def _choose_hotkeys(session: Path, app: App) -> None:
     )
     app.wait_for(f"Key to press for {_DECK}: D")
     assert file.read_text() == damaged
+    app.type("p")
+    app.press(TAB, SHIFT)
+    app.wait_for(f"Keys to hold for {_DECK}: Control+Alt")
+    app.press(UP)
+    app.press(TAB)
+    app.wait_for(f"Key to press for {_DECK}: P")
+    app.press(TAB)
+    app.wait_for(f"Keys to hold for {_HAND}: Control+Shift")
+    app.press(DOWN)
+    app.press(TAB)
+    app.wait_for(f"Key to press for {_HAND}: P")
     app.type("e")
+    app.press_alt("v")
+    app.wait_for("&Volume of card sounds: 100")
+    app.press(PAGE_DOWN)
     app.press(ENTER)
     app.wait_for("Won against Death Knight")
     # The games stay as they are, because the folder did.
     assert "Loading games" not in app.heard
     assert (folder / "held.txt").read_text() == ""
-    assert _held_in_game(folder) == "Control+Alt+E\nControl+Shift+P"
+    assert _held_in_game(folder) == "Control+Shift+P\nControl+Alt+E"
     app.press_alt("h")
     app.type("k")
-    app.wait_for(f"Control+Alt+E: {_DECK}")
+    app.wait_for(f"Control+Shift+P: {_DECK}")
     app.press(DOWN)
-    app.wait_for(f"Control+Shift+P: {_HAND}")
+    app.wait_for(f"Control+Alt+E: {_HAND}")
 
 
-def _put_back(folder: Path, app: App) -> None:
-    app.wait_for("Won against Death Knight")
-    assert _held_in_game(folder) == "Control+Alt+E\nControl+Shift+P"
+def _reset(app: App) -> None:
     _open_settings(app)
     app.press_alt("p")
     app.wait_for("&No")
     app.press_alt("y")
+
+
+def _put_back(folder: Path, app: App) -> None:
+    file = folder / "home" / ".stonereader" / "preferences.json"
+    chosen = {"deck": "Control+Shift+P", "hand": "Control+Alt+E"}
+    app.wait_for("Won against Death Knight")
+    assert _held_in_game(folder) == "Control+Shift+P\nControl+Alt+E"
+    # Another program has yours by now, which doesn't matter while you leave it alone.
+    (folder / "taken.txt").write_text("Control+Alt+E")
+    _open_settings(app)
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    # This time it's one of the usual ones, so neither can go back.
+    (folder / "taken.txt").write_text("Control+Shift+L")
+    _reset(app)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    assert (folder / "said.txt").read_text().splitlines()[-2:] == [
+        f"Another program has Control+Shift+L. Control+Shift+P stays for {_DECK}.",
+        f"Control+Shift+P is already for {_DECK}. Control+Alt+E stays for {_HAND}.",
+    ]
+    assert json.loads(file.read_bytes()) == asdict(Settings(hotkeys=chosen))
+
+    (folder / "taken.txt").write_text("")
+    _reset(app)
     app.wait_for("Won against Death Knight")
     assert _held_in_game(folder) == "Control+Shift+L\nControl+Shift+P"
+    file.write_text("damaged")
+    _reset(app)
+    app.wait_for("Won against Death Knight")
 
 
 def test_hotkeys_you_choose_work_at_once_and_after_a_restart(tmp_path: Path) -> None:
     home = tmp_path / "home" / ".stonereader"
     home.mkdir(parents=True)
     (home / "preferences.json").write_text('{"hotkeys": {"deck": "Con')
+    (tmp_path / "taken.txt").write_text("Control+Alt+D")
     args = "-c", _TO_SET_UP, str(tmp_path)
 
     run(tmp_path, _choose_hotkeys, args)
@@ -706,9 +748,20 @@ def _choose_a_folder_and_volume(session: Path, app: App) -> None:
     folder = session.parents[2]
     said = folder / "said.txt"
     install = folder / "Hearthstone"
+    # With the settings out of reach, it opens all the same, but not their window.
+    unreadable = "StoneReader can't read your settings right now: "
+    app.wait_for(unreadable)
+    app.press_alt("f")
+    app.type("t")
+    app.wait_for("OK")
+    assert said.read_text().startswith(unreadable)
+    app.press(ENTER)
+    app.wait_for(unreadable)
+    (folder / "home" / ".stonereader" / "preferences.json").rmdir()
+    app.press(F5)
     app.wait_for("Hearthstone has no logs in Program Files, so there's nothing new")
     app.hotkey(1)
-    _wait_until(said.exists)
+    _wait_until(lambda: "Program Files" in said.read_text())
     # Chosen while it's still loading without one, the folder counts all the same.
     (folder / "wait").touch()
     app.press(F5)
@@ -761,6 +814,9 @@ def test_a_folder_and_volume_you_choose_are_used_at_once(tmp_path: Path) -> None
     (install / "Hearthstone.exe").touch()
     (tmp_path / "find").touch()
     (tmp_path / "playing").touch()
+    (tmp_path / "taken.txt").touch()
+    # Windows lets nobody read a folder as a file, as if another program had it.
+    (tmp_path / "home" / ".stonereader" / "preferences.json").mkdir(parents=True)
 
     args = "-c", _TO_SET_UP, str(tmp_path)
     run(tmp_path, _choose_a_folder_and_volume, args, program_files="empty")
@@ -770,7 +826,7 @@ def test_a_folder_and_volume_you_choose_are_used_at_once(tmp_path: Path) -> None
         "Hearthstone.exe there. Choose the folder that has it, or leave this empty."
     )
 
-    assert (tmp_path / "said.txt").read_text().splitlines() == [
+    assert (tmp_path / "said.txt").read_text().splitlines()[1:] == [
         "Hearthstone has no logs in Program Files",
         refused,
         "No game is being played",
