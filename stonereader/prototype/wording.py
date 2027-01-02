@@ -5,9 +5,23 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
+from hearthstone.enums import FormatType
+
 from stonereader.prototype.table import HIDDEN, Fact
+
+FORMATS: dict[int, str] = {
+    FormatType.FT_WILD: "Wild",
+    FormatType.FT_STANDARD: "Standard",
+    FormatType.FT_CLASSIC: "Classic",
+    FormatType.FT_TWIST: "Twist",
+}
+
+
+def day(at: datetime) -> str:
+    return f"{at:%B} {at.day}"
 
 
 def count(number: int, noun: str) -> str:

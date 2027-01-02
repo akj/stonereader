@@ -18,6 +18,7 @@ from hearthstone.enums import (
 )
 from hslog import packets
 
+from stonereader.prototype.pages import Row
 from stonereader.prototype.table import (
     HIDDEN,
     Entity,
@@ -39,18 +40,6 @@ from stonereader.prototype.wording import (
     tidy,
     whose,
 )
-
-
-@dataclass(frozen=True)
-class Row:
-    """One line of a game, and what its details box says.
-
-    A heading starts a turn, or opens or closes the game.
-    """
-
-    text: str
-    details: str
-    heading: bool = False
 
 
 @dataclass

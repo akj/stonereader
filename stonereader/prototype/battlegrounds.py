@@ -21,7 +21,7 @@ from hearthstone.enums import (
 )
 from hslog import packets
 
-from stonereader.prototype.story import Row
+from stonereader.prototype.pages import Row
 from stonereader.prototype.table import (
     Entity,
     Fact,

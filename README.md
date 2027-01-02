@@ -10,22 +10,29 @@ StoneReader offers an accessible way to view cards, deckstrings, and Hearthstone
 - Given a deckstring, return an accessible view of the deck's contents.
 - Given a Hearthstone replay log or file, return an accessible view of the game including cards played, a view of each player's hand after each turn, and other relevant information.
 
-## Prototype: games as plays
+## Prototype: games, decks and cards
 
-A small test of a simpler StoneReader, separate from the main app. It lists
-your games and opens each one as a list of plays, in ordinary Windows controls
-that your screen reader handles itself.
+A small test of a simpler StoneReader, separate from the main app. It has a tab
+for your games, one for your decks and one for looking up cards, all in ordinary
+Windows controls that your screen reader handles itself. Control+Tab moves
+between the tabs.
 
 ```powershell
 uv run python -m stonereader.prototype
 ```
 
-- In the games list, Enter opens a game and F5 looks for new ones.
+- In the games and decks lists, Enter opens one and F5 looks for new ones.
 - In a game, Up and Down move by play, and Page Up and Page Down move by turn.
   In Battlegrounds they move by round and fight.
 - Tab moves to the details of the selected play: card text, both boards and
   your hand. A Battlegrounds fight has every attack there, and a round has the
-  leaderboard. Escape goes back to the games list.
+  leaderboard. Escape goes back to the list.
+- Decks come from Hearthstone, which lists them each time you log in. The one you
+  played last is first. A deck reads by mana cost, and Page Up and Page Down move
+  from one cost to the next.
+- In the cards tab, type part of a name or any words from the card, such as
+  "discover dragon", and press Enter. It finds cards you can put in a deck and
+  minions and spells from the Battlegrounds tavern.
 
 Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
 downloaded once a day at most. Battlegrounds Duos games are listed but can't be

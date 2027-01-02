@@ -16,9 +16,9 @@ import pytest
 import wx
 
 from stonereader.prototype.cards import Cards, load_cards
-from stonereader.prototype.games import Game, load_games, save_games
-from stonereader.prototype.story import Row
-from stonereader.prototype.window import GameFrame
+from stonereader.prototype.games import load_games, save_logs
+from stonereader.prototype.pages import Page, Row
+from stonereader.prototype.window import PageFrame
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 WIN, REWIND = (
@@ -29,19 +29,23 @@ CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
 DECKS = """\
 I 21:26:00.0000000 Finding Game With Deck:
 I 21:26:00.0000000 ### Giants Druid
+I 21:26:00.0000000 # Deck ID: 1
+I 21:26:00.0000000 AAEB
 I 02:26:58.8213425 Finding Game With Deck:
 I 02:26:58.8213425 ### Odyn Warrior
+I 02:26:58.8213425 # Deck ID: 2
+I 02:26:58.8213425 AAEC
 """
 
 
 def play(
     logs: Path, log: str, decks: str = DECKS, session: str = "2026_01_02_21_00_00"
-) -> list[Game]:
+) -> list[Page]:
     folder = logs / f"Hearthstone_{session}"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "Power.log").write_text(log, encoding="utf-8")
     (folder / "Decks.log").write_text(decks, encoding="utf-8")
-    assert save_games(logs, logs / "saved") == []
+    assert save_logs(logs, logs / "saved") == []
     return list(load_games(logs / "saved", CARDS))
 
 
@@ -234,7 +238,7 @@ def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:
     games = play(tmp_path, REWIND + WIN)
     shutil.rmtree(tmp_path / "Hearthstone_2026_01_02_21_00_00")
 
-    assert save_games(tmp_path, tmp_path / "saved") == []
+    assert save_logs(tmp_path, tmp_path / "saved") == []
     assert list(load_games(tmp_path / "saved", CARDS)) == games
 
 
@@ -254,7 +258,7 @@ def test_a_log_that_lost_games_leaves_the_saved_ones_and_says_so(
     # It has grown past the copy since.
     log.write_text(WIN + WIN + WIN, encoding="utf-8")
 
-    [problem] = save_games(tmp_path, tmp_path / "saved")
+    [problem] = save_logs(tmp_path, tmp_path / "saved")
 
     assert problem.title == (
         "StoneReader could not save Hearthstone_2026_01_02_21_00_00: "
@@ -283,7 +287,7 @@ def test_logs_that_cannot_be_opened_say_so(tmp_path: Path) -> None:
     in_the_way = tmp_path / "Logs"
     in_the_way.write_text("not a folder", encoding="utf-8")
 
-    [problem] = save_games(in_the_way, tmp_path / "saved")
+    [problem] = save_logs(in_the_way, tmp_path / "saved")
 
     assert problem.title.startswith("StoneReader could not look for new games: ")
 
@@ -374,16 +378,16 @@ def test_page_keys_move_by_turn_and_details_follow() -> None:
         Row("You played Wisp", "a wisp"),
         Row("Opponent's turn 1", "turn two", heading=True),
     ]
-    frame = GameFrame(None, Game("A game", rows))
+    frame = PageFrame(None, Page("A game", rows), "&Plays")
 
     def press(key: int) -> str:
         event = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
         event.SetKeyCode(key)
-        frame.list.GetEventHandler().ProcessEvent(event)
-        return frame.details.GetValue()
+        frame.rows.list.GetEventHandler().ProcessEvent(event)
+        return frame.rows.details.GetValue()
 
     try:
-        assert frame.details.GetValue() == "turn one"
+        assert frame.rows.details.GetValue() == "turn one"
         assert press(wx.WXK_PAGEDOWN) == "turn two"
         assert press(wx.WXK_PAGEDOWN) == "turn two"
         assert press(wx.WXK_PAGEUP) == "turn one"

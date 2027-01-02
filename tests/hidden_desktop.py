@@ -21,12 +21,14 @@ _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 # Windows' own numbers for keys. wx has others.
-ENTER, ESCAPE, F5 = 0x0D, 0x1B, 0x74
+TAB, ENTER, CTRL, ESCAPE, DOWN, F5 = 0x09, 0x0D, 0x11, 0x1B, 0x28, 0x74
+# Page Up to Down, Insert and Delete, which the number pad has too.
+_EXTENDED = {*range(0x21, 0x29), 0x2D, 0x2E}
 
 _GENERIC_ALL = 0x10000000
 _CREATE_UNICODE_ENVIRONMENT = 0x400
 _EVENT_OBJECT_FOCUS = 0x8005
-_WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP = 0x10, 0x100, 0x101
+_WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x10, 0x100, 0x101, 0x102
 _LB_GETTEXT, _LB_GETTEXTLEN = 0x189, 0x18A
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
 
@@ -53,6 +55,17 @@ class _StartupInfo(ctypes.Structure):
         ("wShowWindow", wintypes.WORD),
         ("cbReserved2", wintypes.WORD),
         ("handles", wintypes.HANDLE * 4),
+    ]
+
+
+class _ThreadInfo(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("others", wintypes.HWND * 4),
+        ("rcCaret", wintypes.RECT),
     ]
 
 
@@ -102,18 +115,27 @@ class App:
 
     def __init__(self) -> None:
         self.heard: list[str] = []
-        self._focus = wintypes.HWND()
+        self._thread = 0
 
-    def press(self, key: int) -> None:
+    def type(self, text: str) -> None:
+        focus = self._focus()
+        for character in text:
+            _user32.PostMessageW(focus, _WM_CHAR, ord(character), 1)
+
+    def press(self, key: int, *held: int) -> None:
         """Press a key where the focus is. ``heard`` starts over."""
         self.heard.clear()
         # The app would otherwise see whatever is held down on the real keyboard,
         # and would again if this let go of its input.
-        app, driver = _thread_of(self._focus), _kernel32.GetCurrentThreadId()
-        _check(_user32.AttachThreadInput(driver, app, True))
-        _check(_user32.SetKeyboardState(ctypes.create_string_buffer(256)))
-        _user32.PostMessageW(self._focus, _WM_KEYDOWN, key, 1)
-        _user32.PostMessageW(self._focus, _WM_KEYUP, key, 0xC0000001)
+        driver = _kernel32.GetCurrentThreadId()
+        _check(_user32.AttachThreadInput(driver, self._thread, True))
+        keys = (ctypes.c_ubyte * 256)()
+        for each in held:
+            keys[each] = 0x80
+        _check(_user32.SetKeyboardState(keys))
+        focus, pressed = self._focus(), 1 | (key in _EXTENDED) << 24
+        _user32.PostMessageW(focus, _WM_KEYDOWN, key, pressed)
+        _user32.PostMessageW(focus, _WM_KEYUP, key, pressed | 0xC0000000)
 
     def wait_for(self, start: str, seconds: float = 15) -> str:
         """Return the first thing heard that starts this way, once it's heard."""
@@ -124,6 +146,12 @@ class App:
                 if text.startswith(start):
                     return text
         raise AssertionError(f"never heard {start!r}, only {self.heard}")
+
+    def _focus(self) -> int:
+        """Return the window that has the focus, which not every event is from."""
+        thread = _ThreadInfo(cbSize=ctypes.sizeof(_ThreadInfo))
+        _check(_user32.GetGUIThreadInfo(self._thread, ctypes.byref(thread)))
+        return thread.hwndFocus
 
     def _pump(self) -> None:
         message = wintypes.MSG()
@@ -138,11 +166,11 @@ class App:
         window: int,
         _object: int,
         child: int,
-        _thread: int,
+        thread: int,
         _time: int,
     ) -> None:
-        self._focus = wintypes.HWND(window)
-        self.heard.append(_text(self._focus, child))
+        self._thread = thread
+        self.heard.append(_text(wintypes.HWND(window), child))
 
 
 def drive[T](args: list[str], env: dict[str, str], script: Callable[[App], T]) -> T:
@@ -219,10 +247,6 @@ def _text(window: wintypes.HWND, child: int) -> str:
     else:
         _user32.GetWindowTextW(window, text, len(text))
     return text.value
-
-
-def _thread_of(window: wintypes.HWND) -> int:
-    return _user32.GetWindowThreadProcessId(window, None)
 
 
 def _check(result: object) -> None:
