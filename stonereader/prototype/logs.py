@@ -42,7 +42,7 @@ _DECK = re.compile(
     re.MULTILINE,
 )
 # What Hearthstone logs when you start and stop watching someone else play.
-_SPECTATING = b"================== "
+_SPECTATING = b" =========="
 _FIRST_TURN = b" Entity=GameEntity tag=STEP value=MAIN_"
 _DAMAGED = (gzip.BadGzipFile, EOFError, zlib.error)
 _PIECE = 1024 * 1024
@@ -152,17 +152,30 @@ def _unmarked(log: bytes) -> bytes:
     return b"".join([*kept, log[at:]])
 
 
-def games(folder: Path, brief: bool = False) -> Iterator[GameLog]:
-    """Yield every game in Hearthstone's sessions or the saved ones, newest first.
+def games(folder: Path) -> Iterator[GameLog]:
+    """Yield every game in Hearthstone's sessions or the saved ones, newest first."""
+    return map(_read, _by_game(folder))
 
-    A brief one has only its opening and who won, which takes a moment to read.
+
+def deck_games(folder: Path) -> Iterator[GameLog]:
+    """Yield the games you queued a deck for, cut down to who played and who won.
+
+    That takes a moment, where reading every game takes half a minute.
     """
+    return (
+        _read([_brief(each) for each in found])
+        for found in _by_game(folder)
+        if found[0].deck
+    )
+
+
+def _by_game(folder: Path) -> Iterator[list[_Stretch]]:
+    """Yield each game's start and reconnects, in order. The newest game is first."""
     stretches = chain.from_iterable(map(_stretches, sessions(folder)))
     # A reconnect starts the same game again, which its seed gives away. If
     # Hearthstone had to restart, it does so in the next session.
     for _, again in groupby(stretches, key=lambda stretch: stretch.seed):
-        found = [*again][::-1]
-        yield _read([_brief(each) for each in found] if brief else found)
+        yield [*again][::-1]
 
 
 def current(logs_dir: Path) -> GameLog | None:

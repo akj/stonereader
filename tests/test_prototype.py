@@ -16,7 +16,7 @@ import pytest
 import wx
 
 from stonereader.prototype.cards import Cards, load_cards
-from stonereader.prototype.games import load_games, save_logs
+from stonereader.prototype.games import load_games, load_results, save_logs
 from stonereader.prototype.pages import Page, Row
 from stonereader.prototype.window import PageFrame
 
@@ -328,6 +328,21 @@ def test_a_damaged_game_does_not_hide_older_ones(tmp_path: Path) -> None:
 
     assert len(games) == 2
     assert games[1].title.startswith("Won against Rogue, Giants Druid")
+
+
+def test_a_game_that_lost_whose_cards_are_whose_is_unreadable(tmp_path: Path) -> None:
+    # Its first face-up card has lost the line that says whose it is.
+    shown = WIN.index("SHOW_ENTITY - Updating Entity=")
+    owner = re.compile(r".* tag=CONTROLLER .*\n")
+    lost = WIN[:shown].replace("GAME_SEED value=17", "GAME_SEED value=18")
+    damaged = owner.sub("", lost) + owner.sub("", WIN[shown:], count=1)
+
+    titles = [game.title for game in play(tmp_path, REWIND + damaged)]
+    results = load_results(tmp_path / "saved", CARDS)
+
+    assert titles[0] == "Unreadable game, January 3, 2:27 AM"
+    assert titles[1].startswith("Won against Rogue")
+    assert [result.against for result in results] == ["Rogue"]
 
 
 def test_a_game_cut_short_stays_apart_from_the_next(tmp_path: Path) -> None:

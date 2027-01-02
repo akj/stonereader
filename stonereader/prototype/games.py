@@ -15,7 +15,7 @@ from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.logs import GameLog, games, save, sessions
+from stonereader.prototype.logs import GameLog, deck_games, games, save, sessions
 from stonereader.prototype.pages import Page, Row, notice
 from stonereader.prototype.story import tell
 from stonereader.prototype.table import Table, walk
@@ -86,11 +86,11 @@ def load_games(saved_dir: Path, cards: Cards) -> Iterator[Page]:
 def load_results(saved_dir: Path, cards: Cards) -> list[Result]:
     """Return every Ranked or Casual game you won or lost with one of your decks."""
     results = []
-    for log in games(saved_dir, brief=True):
+    for log in deck_games(saved_dir):
         if log.deck is None or log.game_type not in _COUNTED:
             continue
-        table = Table(cards, me(log))
         try:
+            table = Table(cards, me(log))
             for tree in log.trees:
                 for packet in chain.from_iterable(map(walk, tree.packets)):
                     table.apply(packet)
@@ -111,7 +111,7 @@ def _read_or_explain(log: GameLog, cards: Cards) -> Page:
     except Exception as exc:
         logger.exception("could not read the game from %s", log.started)
         text = f"StoneReader could not read this game: {exc!r}"
-        return notice(text, f"Unreadable game, {_when(log)}")
+        return notice(text, _title(log, "Unreadable game"))
 
 
 def read_game(log: GameLog, cards: Cards) -> Page:
