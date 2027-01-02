@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,10 @@ from stonereader.prototype.wording import day
 
 # Every deck code starts with the same three bytes, whatever the format.
 _CODE = re.compile(r"\bAAE[A-Za-z0-9+/]+=*")
-_NAME = re.compile(r"^[ \t]*###[ \t]*(\S.*?)\s*$", re.MULTILINE)
+_NAME = re.compile(r"^[ \t]*###[ \t]*(\S.*)", re.MULTILINE)
+# What you copied can be anything, of any size. No deck's code is near this long, and a
+# text with this many that only look like one has none.
+_LONGEST_CODE, _MOST_TRIES = 1000, 100
 
 
 class Kept:
@@ -43,13 +47,14 @@ class Kept:
 
     def same(self, deck: Deck) -> Deck | None:
         """Return the kept deck that has this one's code, if there is one."""
-        return next((each for each in self.decks() if each.code == deck.code), None)
+        return _same(self.decks(), deck)
 
     def add(self, deck: Deck) -> Deck:
         """Keep a deck, and return it as it's kept. It may have been already."""
-        if same := self.same(deck):
+        kept = self.decks()
+        if same := _same(kept, deck):
             return same
-        self._save([*self.decks(), deck])
+        self._save([*kept, deck])
         return deck
 
     def remove(self, deck: Deck) -> None:
@@ -60,6 +65,10 @@ class Kept:
     def _save(self, decks: list[Deck]) -> None:
         saved = [{"name": deck.name, "code": deck.code} for deck in decks]
         write(self._path, json.dumps(saved, indent=1).encode())
+
+
+def _same(kept: list[Deck], deck: Deck) -> Deck | None:
+    return next((each for each in kept if each.code == deck.code), None)
 
 
 def _padded(code: str) -> str:
@@ -77,7 +86,9 @@ def _saved(each: Any) -> Deck:
 
 def find_deck(text: str) -> Deck | None:
     """Find a deck's code in a text, and the name Hearthstone puts above it."""
-    for found in _CODE.finditer(text):
+    for found in islice(_CODE.finditer(text), _MOST_TRIES):
+        if len(found[0]) > _LONGEST_CODE:
+            continue
         code = _padded(found[0])
         try:
             parsed = deckstrings.Deck.from_deckstring(code)
@@ -85,6 +96,6 @@ def find_deck(text: str) -> Deck | None:
             continue
         if parsed.heroes and parsed.cards:
             names = _NAME.findall(text[: found.start()])
-            name = names[-1] if names else f"Copied {day(datetime.now())}"
+            name = names[-1].rstrip() if names else f"Copied {day(datetime.now())}"
             return Deck(name, code, number="")
     return None

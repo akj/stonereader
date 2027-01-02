@@ -44,6 +44,8 @@ UNKNOWN_CLASS = "unknown class"
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
+# No card's name is near this long, even with what comes along when you copy it.
+_LONGEST_NAME = 200
 
 
 class Cards:
@@ -55,6 +57,7 @@ class Cards:
         # These take a while, so they're done as cards load, not at the first search.
         self._printed = self._find_printed()
         self._playable = self._find_playable()
+        self._named = self._find_named()
 
     def __bool__(self) -> bool:
         return bool(self._cards)
@@ -108,11 +111,18 @@ class Cards:
     def named(self, text: str) -> str:
         """Return the name of the card that a whole text names, or "".
 
-        It can be spelled any way that the search would find it.
+        Only letters and digits count, without case or accents.
         """
-        whole = _spelled(text).replace(" ", "")
-        rows = (row for name, *_, row in self._playable if whole and name == whole)
-        return next((row.cards[0].name for row in rows), "")
+        return "" if len(text) > _LONGEST_NAME else self._named.get(_plain(text), "")
+
+    def _find_named(self) -> dict[str, str]:
+        """Return the name of each card the search finds, by its letters and digits."""
+        named: dict[str, str] = {}
+        for *_, row in self._playable:
+            name = row.cards[0].name
+            if plain := _plain(name):
+                named.setdefault(plain, name)
+        return named
 
     def search(self, words: str, *filters: str) -> list[Row]:
         """Return the cards that have every word and fit every filter.
@@ -383,6 +393,12 @@ def _and(names: list[str]) -> str:
     """Join different names: "Druid, Rogue and Shaman"."""
     different = [*dict.fromkeys(filter(None, names))]
     return " and ".join(filter(None, [", ".join(different[:-1]), *different[-1:]]))
+
+
+def _plain(text: str) -> str:
+    """Return only the letters and digits of a text, without case or accents."""
+    text = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(filter(str.isalnum, text))
 
 
 def _spelled(text: str) -> str:

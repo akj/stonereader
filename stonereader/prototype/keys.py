@@ -19,6 +19,7 @@ from accessible_output2.outputs.auto import Auto
 from stonereader.prototype.cards import Search
 from stonereader.prototype.pages import Page, Row
 from stonereader.prototype.settings import HOTKEYS
+from stonereader.prototype.wording import listed
 
 logger = logging.getLogger(__name__)
 
@@ -88,13 +89,12 @@ class Hotkeys:
                 self._taken.add(hotkey)
                 new.append(hotkey)
         if new:
-            self._say(f"Another program has {' and '.join(new).replace('+', ' ')}")
+            self._say(f"Another program has {listed(new).replace('+', ' ')}")
 
     def is_free(self, hotkey: str) -> bool:
         """Return whether no other program has a hotkey, by taking it for a moment."""
-        self._let_go(
-            *self.keys
-        )  # It may be one of these. The next check takes them back.
+        # It may be one of these. The next check takes them back.
+        self._let_go(*self.keys)
         is_free = self._take(_TRIAL, hotkey)
         _user32.UnregisterHotKey(self._window, _TRIAL)
         return is_free

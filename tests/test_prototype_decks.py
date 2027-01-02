@@ -5,8 +5,10 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from base64 import b64encode
 from datetime import datetime
 from pathlib import Path
+from time import process_time
 from typing import Any
 
 import pytest
@@ -311,10 +313,11 @@ def test_a_copied_deck_says_whether_its_kept_and_looking_keeps_nothing(
     title = "Burn Mage, Wild Mage, kept in StoneReader"
     assert (page.title, page.is_kept) == (title, True)
 
-    # Whatever is wrong with the kept ones, you can look at this one.
+    # With the kept ones damaged, nobody knows, but you can look at this one.
     (tmp_path / "decks.json").write_text("damaged")
     page = copied_page(deck, Kept(tmp_path), CARDS)
-    assert page.title == "Burn Mage, Wild Mage, not kept"
+    title = "Burn Mage, Wild Mage, couldn't check if it's kept"
+    assert (page.title, page.is_kept) == (title, False)
 
 
 def test_a_code_without_a_name_is_named_for_when_you_copied_it() -> None:
@@ -323,10 +326,27 @@ def test_a_code_without_a_name_is_named_for_when_you_copied_it() -> None:
 
 
 def test_only_the_heading_just_above_a_code_names_the_deck() -> None:
-    text = f"### My guide\n### Burn Mage\n# Class: Mage\n{CODE}\n### How to play"
+    text = f"### My guide\r\n### Burn Mage \r\n# Class\r\n{CODE}\r\n### How to play"
 
     assert copied(text).name == "Burn Mage"
     assert copied(f"{CODE}\n### How to play").name.startswith("Copied ")
+
+
+# It says that it has 12 million heroes, and then lists them.
+ENDLESS = b64encode(b"\0\1\1\x80\xb6\xdc\5" + b"\1" * 12_000_000).decode()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"### a{' ' * 20_000}b\n{CODE}", "AAEB " * 1_000_000, ENDLESS],
+    ids=["spaces in a name", "a million false codes", "an endless code"],
+)
+def test_a_deck_is_looked_for_in_no_time_whatever_you_copied(text: str) -> None:
+    start = process_time()
+
+    find_deck(text)
+
+    assert process_time() - start < 0.5
 
 
 def test_a_code_is_the_same_however_many_equals_signs_it_ends_in(
@@ -419,8 +439,17 @@ def test_a_text_names_a_card_only_as_a_whole_however_its_spelled() -> None:
     assert CARDS.named("\u201cFIREBALL\u201d\r\n") == "Fireball"
     assert CARDS.named(" n\u2019zoth ") == "N'Zoth"
     assert CARDS.named("anti decor etc") == "Anti-D\u00e9cor, E.T.C."
-    # Part of a name, a text with a name in it, a token and nothing at all.
-    for text in ("Fire", "Cast Fireball", "Fire Fly", "", "!!!"):
+    assert CARDS.named("- Fire - Ball") == "Fireball"
+    # Part of a name, a text with a name in it, a token, nothing at all, and what's too
+    # long to be a name.
+    for text in (
+        "Fire",
+        "Cast Fireball",
+        "Fire Fly",
+        "",
+        "!!!",
+        f"Fireball{'-' * 500}",
+    ):
         assert CARDS.named(text) == ""
 
 

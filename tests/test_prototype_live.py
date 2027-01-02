@@ -362,12 +362,12 @@ def test_each_key_is_held_only_where_it_works(
 def test_a_key_another_program_has_is_told_once_and_listed(
     app: wx.App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    windows = Windows("Control+Shift+L", "Control+Alt+F5")
+    windows = Windows("Control+Shift+L", "Control+Alt+F5", "Alt+Shift+7")
     frame, said, in_game = wx.Frame(None), [], [True]
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
-    keys = [Key(name, name, str, False) for name in ("deck", "hand", "turn")]
+    keys = [Key(name, name, str, False) for name in ("deck", "hand", "turn", "hero")]
     chosen = {"deck": "Control+Shift+L", "hand": "Control+Shift+P"}
-    chosen["turn"] = "Control+Alt+F5"
+    chosen |= {"turn": "Control+Alt+F5", "hero": "Alt+Shift+7"}
     show, is_in_game = lambda _page: True, lambda: in_game[0]
     held = Hotkeys(frame, keys, chosen, said.append, show, is_in_game)
 
@@ -377,11 +377,14 @@ def test_a_key_another_program_has_is_told_once_and_listed(
     held.use(chosen | {"hand": "Control+Shift+H"})
     held.check()
 
-    assert said == ["Another program has Control Shift L and Control Alt F5"]
+    assert said == [
+        "Another program has Control Shift L, Control Alt F5 and Alt Shift 7"
+    ]
     assert [row.text for row in held.page().rows] == [
         "Control+Shift+L: deck. Another program has this key",
         "Control+Shift+H: hand",
         "Control+Alt+F5: turn. Another program has this key",
+        "Alt+Shift+7: hero. Another program has this key",
     ]
     assert windows.held == {2: "Control+Shift+H"}
     # To give it to another, you tried it, and it was free by then.
@@ -390,6 +393,7 @@ def test_a_key_another_program_has_is_told_once_and_listed(
         "Control+Shift+H: deck",
         "Control+Shift+L: hand",
         "Control+Alt+F5: turn. Another program has this key",
+        "Alt+Shift+7: hero. Another program has this key",
     ]
     frame.Destroy()
 

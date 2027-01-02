@@ -128,10 +128,10 @@ window._copied = lambda: clipboard.read_text()
 window._copy = lambda text: clipboard.write_text(text) > 0
 ask = wx.MessageBox
 
-def note(text, *how):
+def note(text, *how, **more):
     with open(clipboard.with_name("asked.txt"), "a") as asked:
         print(text, file=asked)
-    return ask(text, *how)
+    return ask(text, *how, **more)
 
 wx.MessageBox = note
 __main__.main()
@@ -867,15 +867,16 @@ def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) ->
     assert back == "front 777"
 
 
-# The app with a clipboard, hotkeys and a voice that are all pretend. While the file
-# "elsewhere" is there, the window in front is another program's, with the number in it.
-# Each window that should come forward is written down, and one of StoneReader's does.
+# The app with a clipboard and a voice that are pretend. While the file "elsewhere" is
+# there, the window in front is another program's, with the number in it. Each window
+# that should come forward is written down, and one of StoneReader's does. So is what's
+# said, and each message box with the window it's from.
 _ANYWHERE = """
 import sys
 import time
 from pathlib import Path
-from stonereader.prototype import __main__, keys, window
-from tests import fake_hotkeys, fake_sounds
+from stonereader.prototype import __main__, window
+from tests import fake_sounds
 
 folder = Path(sys.argv[1])
 fake_sounds.use(folder)
@@ -908,10 +909,15 @@ class Windows:
         other.unlink(missing_ok=True)
         return real.SetActiveWindow(window)
 
-keys._user32 = fake_hotkeys.Windows()
+ask = wx.MessageBox
+
+def tell(text, *how, parent=None):
+    note("said.txt", f"{parent and parent.GetTitle()}: {text}")
+    return ask(text, *how, parent=parent)
+
+wx.MessageBox = tell
 window._user32 = Windows()
 window._copied = copied
-window._copy = None
 __main__.load_cards = slowly
 __main__.in_hearthstone = lambda: False
 __main__.speaker = lambda: lambda text: note("said.txt", text)
@@ -967,7 +973,8 @@ def _look_up_cards(session: Path, app: App) -> None:
     assert app.heard[-1] == _BOX
     app.press_alt("o")
     app.wait_for("")
-    assert app.rows() == 0
+    app.press(TAB)
+    assert app.wait_for("&Details: ") == "&Details: "
     app.press(ESCAPE)
     _wait_to_go_back(folder, 777, 777)
     # Left open, it goes back to where you last pressed the key.
@@ -1019,10 +1026,17 @@ def _look_at_decks(session: Path, app: App) -> None:
     app.press(ENTER)
     app.stays_quiet()
     app.press(TAB)
-    app.wait_for("")
+    app.wait_for("&Details: unknown card")
     app.press(TAB)
     app.wait_for("&Keep this deck")
+    # When that can't be done, it says so and stays open.
+    kept.write_text("damaged")
     app.press(ENTER)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("&Keep this deck")
+    kept.unlink()
+    app.press_alt("k")
     _wait_to_go_back(folder, 777)
     assert [deck["name"] for deck in json.loads(kept.read_bytes())] == ["Shared"]
     # Now there's nothing left to ask.
@@ -1049,6 +1063,11 @@ def test_a_copied_deck_opens_from_any_program_and_is_kept_if_you_say_so(
     (tmp_path / "clipboard.txt").write_text(f"### Shared\n{code}\n")
 
     run(tmp_path, _look_at_decks, ("-c", _ANYWHERE, str(tmp_path)))
+
+    assert (tmp_path / "said.txt").read_text().splitlines() == [
+        "Shared, Wild Warrior, not kept: StoneReader could not keep this deck: "
+        "Expecting value: line 1 column 1 (char 0)"
+    ]
 
 
 # The app with keys, a voice, a folder picker and sounds that are all pretend. You're in

@@ -68,14 +68,15 @@ def kept_page(deck: Deck, cards: Cards) -> DeckPage:
 
 def copied_page(deck: Deck, kept: Kept, cards: Cards) -> DeckPage:
     """Return the page of a deck you copied, which may be kept already."""
+    # If that can't be read, you can still look, and trying to keep it says what's wrong.
     try:
-        same = kept.same(deck)
-    except Exception:  # You can still look at it, and trying to keep it says why not.
+        same, about = kept.same(deck), "not kept"
+    except Exception:
         logger.exception("could not read the kept decks")
-        same = None
+        same, about = None, "couldn't check if it's kept"
     if same:
         return kept_page(same, cards)
-    return _read_or_explain(deck, ["not kept"], cards, [])
+    return _read_or_explain(deck, [about], cards, [])
 
 
 def _read_or_explain(

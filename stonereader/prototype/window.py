@@ -524,7 +524,7 @@ class MainFrame(wx.Frame):
             case Search():
                 return _SearchFrame(self, what)
             case DeckPage(deck=deck, is_kept=False):
-                return PageFrame(self, what, "&Cards", lambda: bool(self._keep(deck)))
+                return PageFrame(self, what, "&Cards", partial(self._keep, deck))
             case _:
                 return PageFrame(self, what, "&Cards")
 
@@ -576,21 +576,21 @@ class MainFrame(wx.Frame):
         if text is None:
             _say(_BUSY)
         elif deck := find_deck(text):
-            if page := self._keep(deck):
+            if page := self._keep(deck, self):
                 self.decks.go_to(page)
         else:
             _say("There's no deck code on the clipboard.")
 
-    def _keep(self, deck: Deck) -> DeckPage | None:
-        """Keep a deck and list it, or say why not."""
+    def _keep(self, deck: Deck, window: wx.Window) -> DeckPage | None:
+        """Keep a deck and list it, or say why not in the window you're in."""
         if self.library is None or self.decks.is_waiting:
-            _say("Your decks are still loading.")
+            _say("Your decks are still loading.", window)
             return None
         try:
             page = kept_page(self.library.kept.add(deck), self.library.cards)
         except Exception as exc:
             logger.exception("could not keep a deck")
-            _say(f"StoneReader could not keep this deck: {exc}")
+            _say(f"StoneReader could not keep this deck: {exc}", window)
             return None
         if not self.decks.has(page):
             self.decks.add(page)
@@ -749,7 +749,7 @@ class MainFrame(wx.Frame):
 class PageFrame(wx.Frame):
     """One page, such as a game: its rows above, and details below.
 
-    With ``keep``, a button does that, and then closes this if it worked.
+    With ``keep``, a button does that, and then closes this if it returns anything.
     """
 
     def __init__(
@@ -757,14 +757,14 @@ class PageFrame(wx.Frame):
         parent: wx.Window | None,
         page: Page,
         label: str,
-        keep: Callable[[], bool] | None = None,
+        keep: Callable[[wx.Window], object] | None = None,
     ) -> None:
         super().__init__(parent, title=page.title, size=wx.Size(1000, 700))
         self._panel = wx.Panel(self)
         self.rows = _Rows(self._panel, label)
         if keep:
             button = wx.Button(self._panel, label="&Keep this deck")
-            button.Bind(wx.EVT_BUTTON, lambda _event: keep() and self.Close())
+            button.Bind(wx.EVT_BUTTON, lambda _event: keep(self) and self.Close())
             self.rows.sizer.Add(button, 0, wx.ALL, _MARGIN)
         self._panel.SetSizer(self.rows.sizer)
         # Page Up and Page Down stay out of the shortcuts, which would take
@@ -986,8 +986,9 @@ def _choose_files(parent: wx.Window) -> list[Path]:
         return [Path(path) for path in dialog.GetPaths()] if chosen else []
 
 
-def _say(text: str) -> None:
-    wx.MessageBox(text, _TITLE)
+def _say(text: str, window: wx.Window | None = None) -> None:
+    """Show a message, which goes back to this window, or else the one you're in."""
+    wx.MessageBox(text, _TITLE, parent=window)
 
 
 def _asks(question: str) -> bool:
