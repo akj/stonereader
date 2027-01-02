@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter, defaultdict
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from itertools import groupby
 from pathlib import Path
 
 from hearthstone import deckstrings
 
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.games import Result
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.logs import Deck, decks
 from stonereader.prototype.pages import Page, Row, notice
+from stonereader.prototype.records import Records, record
 from stonereader.prototype.wording import FORMATS, count, day, listed
 
 logger = logging.getLogger(__name__)
@@ -40,20 +40,16 @@ class _Entry:
     brings: list[str]
 
 
-def load_decks(saved_dir: Path, cards: Cards, results: list[Result]) -> list[Page]:
-    """Return a page for all your decks, then one for each, last played first."""
+def load_decks(saved_dir: Path, cards: Cards, records: Records) -> list[Page]:
+    """Return a page for each deck Hearthstone has, last played first."""
     pages = []
     for same, played in decks(saved_dir):
-        deck, numbers = same[0], {each.number for each in same}
-        its = [result for result in results if result.deck in numbers]
+        results = records.with_deck({each.number for each in same})
         if played is None:
             about = ["no games yet"]
         else:
-            about = [_record(its), f"last played {day(played)}"]
-        pages.append(_read_or_explain(deck, about, cards, its))
-    if pages:
-        rows = _against(results) or notice("No games won or lost yet").rows
-        pages.insert(0, Page(f"All decks, {_record(results)}", rows))
+            about = [record(results), f"last played {day(played)}"]
+        pages.append(_read_or_explain(same[0], about, cards, records.rows(results)))
     return pages
 
 
@@ -74,12 +70,12 @@ def _read_or_explain(
     deck: Deck,
     about: list[str],
     cards: Cards,
-    results: list[Result],
+    its_record: list[Row],
     is_kept: bool = False,
 ) -> DeckPage:
     """Keep one odd deck from hiding the others."""
     try:
-        page = _page(deck, about, cards, results)
+        page = _page(deck, about, cards, its_record)
     except Exception as exc:
         logger.exception("could not read the deck %s", deck.name)
         text = f"StoneReader could not read this deck: {exc!r}"
@@ -87,23 +83,7 @@ def _read_or_explain(
     return DeckPage(page.title, page.rows, deck, is_kept)
 
 
-def _record(results: list[Result]) -> str:
-    wins = sum(result.won for result in results)
-    losses = len(results) - wins
-    return f"{count(wins, 'win')}, {losses} {'loss' if losses == 1 else 'losses'}"
-
-
-def _against(results: list[Result]) -> list[Row]:
-    """Return the record against each class, the one you met most first."""
-    rows = []
-    for against, _met in Counter(each.against for each in results).most_common():
-        record = _record([each for each in results if each.against == against])
-        text = f"Against {against}, {record}"
-        rows.append(Row(text, text))
-    return rows
-
-
-def _page(deck: Deck, about: list[str], cards: Cards, results: list[Result]) -> Page:
+def _page(deck: Deck, about: list[str], cards: Cards, its_record: list[Row]) -> Page:
     parsed = deckstrings.Deck.from_deckstring(deck.code)
     kind = f"{FORMATS.get(parsed.format, '')} {cards.class_name(cards.id(parsed.heroes[0]))}"
     brings: dict[int, list[str]] = defaultdict(list)
@@ -130,9 +110,10 @@ def _page(deck: Deck, about: list[str], cards: Cards, results: list[Result]) -> 
         details = "\n\n".join(row.details for row in inside)
         rows += [Row(text, details, heading=True), *inside]
     rows = rows or notice("This deck has no cards yet").rows
-    if against := _against(results):
-        details = "\n".join(row.details for row in against)
-        rows += [Row(_record(results), details, heading=True), *against]
+    if its_record:
+        whole, *parts = its_record
+        details = "\n".join(row.details for row in parts)
+        rows += [replace(whole, details=details, heading=True), *parts]
     return Page(", ".join([deck.name, kind.strip(), *about]), rows)
 
 

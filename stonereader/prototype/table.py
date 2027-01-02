@@ -13,7 +13,7 @@ from typing import Any, Literal
 from hearthstone.enums import CardType, GameTag, MetaDataType, Step, Zone
 from hslog import packets
 
-from stonereader.prototype.cards import Cards
+from stonereader.prototype.cards import UNKNOWN_CLASS, Cards
 
 FactKind = Literal[
     "armor",
@@ -144,7 +144,7 @@ class Table:
         # Whether each of the game's turns until now was yours.
         self.turns: dict[int, bool] = {}
         # The classes each side began as. Playing a hero card can change it.
-        self.classes = {True: "unknown class", False: "unknown class"}
+        self.classes = {True: UNKNOWN_CLASS, False: UNKNOWN_CLASS}
 
     # Reading the table
 
@@ -326,7 +326,7 @@ class Table:
             kind = _move(was.zone, entity.zone, entity.type)
             if kind is not None:
                 facts.append(self.fact(kind, entity))
-            if kind == "hero" and self.classes[self.mine(entity)] == "unknown class":
+            if kind == "hero" and self.classes[self.mine(entity)] == UNKNOWN_CLASS:
                 name = self.cards.class_name(entity.card_id)
                 self.classes[self.mine(entity)] = name
         moved = was.zone != entity.zone

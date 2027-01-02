@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 
 
@@ -24,12 +24,14 @@ class Row:
     """One line to arrow to, what its details box says, and the cards it's about.
 
     A heading starts a part, such as a turn. Page Up and Page Down move by them.
+    A record can read the games it counts, one at a time.
     """
 
     text: str
     details: str
     heading: bool = False
     cards: tuple[Card, ...] = ()
+    games: Callable[[], Iterable[Page]] | None = None
 
 
 @dataclass(frozen=True)

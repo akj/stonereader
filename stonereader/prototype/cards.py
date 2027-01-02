@@ -39,6 +39,7 @@ _TEXTS |= {"cardClass", "spellSchool", "artist"}
 _NUMBERS = {"dbfId", "cost", "attack", "health", "durability", "techLevel"}
 _NUMBERS |= {"armor", "heroPowerDbfId", "battlegroundsNormalDbfId"}
 _LISTS = {"classes", "races"}
+UNKNOWN_CLASS = "unknown class"
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
@@ -101,7 +102,7 @@ class Cards:
     def class_name(self, card_id: str) -> str:
         """Return a hero's class, such as "Death Knight"."""
         card_class = self._cards.get(card_id, {}).get("cardClass", "")
-        return CARD_CLASS_NAMES.get(card_class, "unknown class")
+        return CARD_CLASS_NAMES.get(card_class, UNKNOWN_CLASS)
 
     def search(self, words: str, *filters: str) -> list[Row]:
         """Return the cards that have every word and fit every filter.
@@ -332,7 +333,7 @@ def _fits(card: dict[str, Any], cost: int | None) -> set[str]:
 
 def _classes(card: dict[str, Any]) -> list[str]:
     classes = card.get("classes") or [card.get("cardClass", "")]
-    return [CARD_CLASS_NAMES.get(each) or "unknown class" for each in classes]
+    return [CARD_CLASS_NAMES.get(each) or UNKNOWN_CLASS for each in classes]
 
 
 def _printings(cards: list[dict[str, Any]]) -> list[str]:

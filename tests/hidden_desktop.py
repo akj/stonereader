@@ -35,6 +35,7 @@ _LB_GETTEXT, _LB_GETTEXTLEN, _LB_GETCOUNT = 0x189, 0x18A, 0x18B
 _TBM_GETPOS = 0x400
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
 _GA_ROOT, _GW_HWNDPREV = 2, 3
+_WM_INITMENUPOPUP, _MF_BYPOSITION, _MF_CHECKED = 0x117, 0x400, 8
 
 _WinEvent = ctypes.WINFUNCTYPE(
     None,
@@ -97,6 +98,10 @@ _user32.SetWinEventHook.argtypes = [
 _user32.SetWinEventHook.restype = wintypes.HANDLE
 _user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 _user32.GetWindow.restype = wintypes.HWND
+_user32.GetMenu.argtypes = [wintypes.HWND]
+_user32.GetMenu.restype = _user32.GetSubMenu.restype = wintypes.HMENU
+_user32.GetSubMenu.argtypes = [wintypes.HMENU, ctypes.c_int]
+_user32.GetMenuState.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.UINT]
 _user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
 _user32.SendMessageW.argtypes = [
     wintypes.HWND,
@@ -175,6 +180,12 @@ class App:
     def rows(self) -> int:
         """Return how many rows the list with the focus has."""
         return _user32.SendMessageW(self._focus(), _LB_GETCOUNT, 0, None)
+
+    def is_checked(self, menu: int, item: int) -> bool:
+        """Return whether a menu item of the first window has a check when it opens."""
+        opened = _user32.GetSubMenu(_user32.GetMenu(self._main), menu)
+        _user32.SendMessageW(self._main, _WM_INITMENUPOPUP, opened, menu)
+        return bool(_user32.GetMenuState(opened, item, _MF_BYPOSITION) & _MF_CHECKED)
 
     def stays_quiet(self, seconds: float = 0.5) -> None:
         """Check that nothing says it has the focus now."""

@@ -29,16 +29,23 @@ uv run python -m stonereader.prototype
   leaderboard. Escape goes back to the list.
 - Control+O opens replay files from other programs: HSReplay (`.hsreplay` and
   `.xml`) and Hearthstone Deck Tracker (`.hdtreplay`). StoneReader keeps a copy, so
-  the game stays in your games list, marked as from a file. It doesn't count in
-  your record. Delete removes it from the list, and leaves the file you opened
-  where it is. Games you saved in the old StoneReader are in the list too.
+  the game stays in your games list, marked as from a file. Delete removes it from
+  the list, and leaves the file you opened where it is. Games you saved in the old
+  StoneReader are in the list too.
+- A game from a file doesn't count in your record unless you say it's yours.
+  Control+Y counts a Ranked or Casual game you won or lost, and pressing it again
+  takes that back. It only goes into the record for all decks, because a file
+  doesn't say which of your decks you played.
 - Decks come from Hearthstone, which lists them each time you log in. The one you
   played last is first. A deck reads by mana cost, and Page Up and Page Down move
   from one cost to the next.
-- Each deck says how many games you won and lost with it, and opening one gives
-  your record against each class, after its cards. The first row is all your decks
-  together, including any you've deleted. Ranked and Casual games count, once
-  StoneReader has saved them.
+- Each deck says how many games you won and lost with it, and what percentage you
+  won. Opening one gives your record after its cards: the whole of it, your last 20
+  games once you've played more, and each class you met. The first row in the list
+  is all your decks together, including any you've deleted. Ranked and Casual games
+  count, once StoneReader has saved them. Ties don't.
+- On a record, such as your games against Mage, Enter lists the games it counts,
+  newest first. Enter opens one of them, and Escape goes back.
 - Control+C copies the code of the deck you're on, to paste into Hearthstone or
   send to someone. Control+V keeps the deck whose code you copied, with or without
   the text Hearthstone puts around it. Kept decks come last in the list, and

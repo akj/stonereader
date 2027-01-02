@@ -15,12 +15,13 @@ import gzip
 import logging
 import re
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from itertools import chain, groupby, takewhile
 from os import SEEK_END
 from pathlib import Path
+from threading import Lock
 from time import time_ns
 from typing import Any
 
@@ -46,6 +47,8 @@ _SPECTATING = b" =========="
 _FIRST_TURN = b" Entity=GameEntity tag=STEP value=MAIN_"
 _DAMAGED = (gzip.BadGzipFile, EOFError, zlib.error)
 _PIECE = 1024 * 1024
+# Windows won't replace a copy while another thread reads it.
+_copies = Lock()
 
 
 @dataclass(frozen=True)
@@ -62,8 +65,12 @@ class Deck:
 
 @dataclass(frozen=True)
 class GameLog:
-    """One game's packets, and what the log says around them."""
+    """One game's packets, and what the log says around them.
 
+    The seed tells it from every other game. A file may not say what it is.
+    """
+
+    seed: str
     started: datetime
     deck: Deck | None
     watched: bool
@@ -140,7 +147,9 @@ def save(log: Path, copy: Path) -> None:
     if damaged:
         # Someone might still rescue what the log no longer has.
         write(copy.with_name(f"{copy.name}.{time_ns()}.damaged"), damaged)
-    write(copy, gzip.compress(now, compresslevel=6))
+    packed = gzip.compress(now, compresslevel=6)
+    with _copies:
+        write(copy, packed)
 
 
 def _unmarked(log: bytes) -> bytes:
@@ -157,15 +166,32 @@ def games(folder: Path) -> Iterator[GameLog]:
     return map(_read, _by_game(folder))
 
 
-def deck_games(folder: Path) -> Iterator[GameLog]:
-    """Yield the games you queued a deck for, cut down to who played and who won.
+def some_games(
+    folder: Path, wanted: Iterable[tuple[str, datetime]]
+) -> Iterator[GameLog]:
+    """Yield the games with these seeds and starts, newest first, and read no further.
+
+    A seed isn't enough, as a game you left and came back to can be there twice.
+    """
+    left = set(wanted)
+    for found in _by_game(folder) if left else ():
+        key = found[0].seed.decode(), found[0].at
+        if key in left:
+            yield _read(found)
+            left.remove(key)
+            if not left:
+                return
+
+
+def brief_games(folder: Path) -> Iterator[GameLog]:
+    """Yield the games you queued a deck for or watched, cut down to who won.
 
     That takes a moment, where reading every game takes half a minute.
     """
     return (
         _read([_brief(each) for each in found])
         for found in _by_game(folder)
-        if found[0].deck
+        if found[0].deck or any(each.watched for each in found)
     )
 
 
@@ -186,7 +212,12 @@ def lone_game(log: bytes, written: datetime) -> GameLog:
     stamp = first[1].decode("utf-8", "replace")
     # A ZIP rounds its times, so the log can seem older than its first line.
     [started] = _dated(written - timedelta(hours=23), [stamp])
-    return _read([_Stretch(started, b"", deck=None, log=log)])
+    start = first.start()
+    seed = _seed(log, start, len(log)) or b""
+    marks = _marks(log)
+    # There's only this game for a line about watching to be about.
+    watched = _is_watched(marks, start) or any(mark > start for mark, _on in marks)
+    return _read([_Stretch(started, seed, deck=None, log=log, watched=watched)])
 
 
 def current(logs_dir: Path) -> GameLog | None:
@@ -252,10 +283,7 @@ def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
     found = list(_starts(log))
     times = _dated(began, [match[1].decode("utf-8", "replace") for match in found])
     queued = [listed for listed in _listed(session) if listed.queued]
-    marks = [
-        (mark, b" End Spectator " not in log[mark:past])
-        for mark, past in _lines(log, _SPECTATING)
-    ]
+    marks = _marks(log)
     end = len(log)
     for number in reversed(range(len(found))):
         start, at = found[number].start(), times[number]
@@ -263,10 +291,22 @@ def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
         previous = times[number - 1] if number else began
         decks = [each.deck for each in queued if previous <= each.at <= at]
         seed = _seed(log, start, end) or f"{session.name} {number}".encode()
-        watched = next((on for mark, on in reversed(marks) if mark < start), False)
         deck = decks[-1] if decks else None
-        yield _Stretch(at, seed, deck, log[start:end], watched)
+        yield _Stretch(at, seed, deck, log[start:end], _is_watched(marks, start))
         end = start
+
+
+def _marks(log: bytes) -> list[tuple[int, bool]]:
+    """Find where you start watching someone else play, and where you stop."""
+    return [
+        (start, b" End Spectator " not in log[start:end])
+        for start, end in _lines(log, _SPECTATING)
+    ]
+
+
+def _is_watched(marks: list[tuple[int, bool]], start: int) -> bool:
+    """Return whether you were watching when a game started."""
+    return next((on for mark, on in reversed(marks) if mark < start), False)
 
 
 def _starts(log: bytes) -> Iterator[re.Match[bytes]]:
@@ -315,6 +355,7 @@ def _read(stretches: list[_Stretch]) -> GameLog:
     # A copy may say so after a reconnect, but not at the start.
     watched = any(stretch.watched for stretch in stretches)
     return GameLog(
+        seed=stretches[0].seed.decode(),
         started=stretches[0].at,
         # Whatever you queued with before isn't what you watched.
         deck=None if watched else stretches[0].deck,
@@ -402,7 +443,8 @@ def _end(path: Path, began: datetime) -> bytes:
 
 
 def _unpack(path: Path) -> bytes:
-    packed = path.read_bytes()
+    with _copies:
+        packed = path.read_bytes()
     if not packed:  # gzip would call this an empty log.
         raise EOFError(f"{path} is empty")
     return gzip.decompress(packed)

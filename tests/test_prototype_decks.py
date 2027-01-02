@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +15,12 @@ from hearthstone.enums import FormatType
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.decks import load_decks, load_kept
-from stonereader.prototype.games import load_results, save_logs
+from stonereader.prototype.games import Result, save_logs
 from stonereader.prototype.kept import Kept
-from stonereader.prototype.pages import Page
+from stonereader.prototype.pages import Page, Row
+from stonereader.prototype.records import Records, record
+from stonereader.prototype.replays import Replays
+from tests.test_prototype import short
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
@@ -80,7 +84,9 @@ def log_in(logs: Path, day: int, *decks: str, game: str = "") -> None:
 
 
 def load(logs: Path, cards: Cards = CARDS) -> list[Page]:
-    return load_decks(logs / "saved", cards, load_results(logs / "saved", cards))
+    """Return the page for all decks, then one for each."""
+    records = Records(logs / "saved", cards, Replays(logs))
+    return [records.all_decks(), *load_decks(logs / "saved", cards, records)]
 
 
 QUEUED = "I 21:26:00.0000000 Finding Game With Deck:\n"
@@ -143,6 +149,13 @@ def ending(mine: str, theirs: str) -> str:
     return WIN.replace("=WON", "=YOU").replace("=LOST", theirs).replace("=YOU", mine)
 
 
+def behind(row: Row) -> list[str]:
+    """Return who won each game a record counts, against whom, and when."""
+    assert row.games
+    titles = [page.title.split(", ") for page in row.games()]
+    return [f"{title[0]}, {title[-2]}" for title in titles]
+
+
 def test_a_deck_keeps_its_record_when_edited(tmp_path: Path) -> None:
     old, new = deck("Tempo", 7, {2: 2}), deck("Tempo 2", 7, {3: 2})
     watching = "D 21:26:10.0000000 ================== Begin Spectating 1st player\n"
@@ -158,17 +171,83 @@ def test_a_deck_keeps_its_record_when_edited(tmp_path: Path) -> None:
 
     everything, tempo = load(tmp_path, Cards(DATA + known))
 
-    assert everything.title == "All decks, 3 wins, 1 loss"
+    assert everything.title == "All decks, 3 wins, 1 loss, 75 percent"
     assert [row.text for row in everything.rows] == [
-        "Against Death Knight, 2 wins, 1 loss",
-        "Against Rogue, 1 win, 0 losses",
+        "3 wins, 1 loss, 75 percent",
+        "Against Death Knight, 2 wins, 1 loss, 67 percent",
+        "Against Rogue, 1 win, 0 losses, 100 percent",
     ]
-    assert tempo.title == ("Tempo 2, Wild Mage, 2 wins, 1 loss, last played January 8")
+    assert tempo.title == (
+        "Tempo 2, Wild Mage, 2 wins, 1 loss, 67 percent, last played January 8"
+    )
     assert [(row.text, row.heading) for row in tempo.rows[2:]] == [
-        ("2 wins, 1 loss", True),
-        ("Against Death Knight, 1 win, 1 loss", False),
-        ("Against Rogue, 1 win, 0 losses", False),
+        ("2 wins, 1 loss, 67 percent", True),
+        ("Against Death Knight, 1 win, 1 loss, 50 percent", False),
+        ("Against Rogue, 1 win, 0 losses, 100 percent", False),
     ]
+    # Each opens exactly the games it counts. All but one began after midnight.
+    lost, rogue = "Lost against Death Knight, January 4", "Won against Rogue, January 4"
+    first, deleted = (f"Won against Death Knight, January {day}" for day in (2, 3))
+    assert [row.games for row in tempo.rows[:2]] == [None, None]
+    assert [behind(row) for row in tempo.rows[2:]] == [
+        [rogue, lost, first],
+        [lost, first],
+        [rogue],
+    ]
+    assert [behind(row) for row in everything.rows] == [
+        [rogue, lost, deleted, first],
+        [lost, deleted, first],
+        [rogue],
+    ]
+
+
+def test_more_than_20_games_also_say_how_the_last_20_went(tmp_path: Path) -> None:
+    tempo = QUEUED + deck("Tempo", 7, {2: 2})
+    won, lost = short(WIN), short(ending("=LOST", "=WON"))
+    known = Cards(DATA + json.loads((FIXTURES / "cards.json").read_text("utf-8")))
+    for day in range(1, 21):
+        log_in(tmp_path, day, tempo, game=lost if day < 9 else won)
+
+    whole = "12 wins, 8 losses, 60 percent"
+    against = f"Against Death Knight, {whole}"
+    everything, page = load(tmp_path, known)
+    assert [row.text for row in everything.rows] == [whole, against]
+    assert [row.text for row in page.rows[2:]] == [whole, against]
+
+    log_in(tmp_path, 21, tempo, game=won)
+
+    everything, page = load(tmp_path, known)
+    rows = [
+        "13 wins, 8 losses, 62 percent",
+        "Last 20 games, 13 wins, 7 losses, 65 percent",
+        "Against Death Knight, 13 wins, 8 losses, 62 percent",
+    ]
+    assert [row.text for row in everything.rows] == rows
+    assert [row.text for row in page.rows[2:]] == rows
+    assert [behind(row)[-1] for row in everything.rows] == [
+        "Lost against Death Knight, January 2",
+        "Lost against Death Knight, January 3",
+        "Lost against Death Knight, January 2",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("wins", "losses", "says"),
+    [
+        (199, 1, "199 wins, 1 loss, 99 percent"),
+        (1, 299, "1 win, 299 losses, 1 percent"),
+        (1, 7, "1 win, 7 losses, 13 percent"),
+    ],
+)
+def test_only_all_or_none_is_100_or_0_percent(
+    wins: int, losses: int, says: str
+) -> None:
+    results = [
+        Result("", datetime(2026, 1, 1), "7", "Mage", won)
+        for won in [True] * wins + [False] * losses
+    ]
+
+    assert record(results) == says
 
 
 def found(words: str, *filters: str) -> list[str]:

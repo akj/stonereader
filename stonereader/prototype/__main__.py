@@ -11,11 +11,12 @@ import wx
 from stonereader.prototype import settings
 from stonereader.prototype.cards import load_cards
 from stonereader.prototype.decks import load_decks, load_kept
-from stonereader.prototype.games import load_games, load_results, save_logs
+from stonereader.prototype.games import load_games, save_logs
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.keys import GameKeys, Key, in_hearthstone, speaker
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.pages import Page, notice
+from stonereader.prototype.records import Records
 from stonereader.prototype.replays import Replays
 from stonereader.prototype.settings import Settings
 from stonereader.prototype.settings_window import open_settings
@@ -57,10 +58,12 @@ def _hotkeys() -> dict[str, str]:
 def _load() -> Library:
     problems = _save_new()
     cards = load_cards()
-    decks = load_decks(SAVED_DIR, cards, load_results(SAVED_DIR, cards))
     kept = Kept(HOME)
     replays = Replays(HOME)
+    records = Records(SAVED_DIR, cards, replays)
+    decks = load_decks(SAVED_DIR, cards, records)
     return Library(
+        records=records,
         decks=[*decks, *load_kept(kept, cards)],
         kept=kept,
         replays=replays,
