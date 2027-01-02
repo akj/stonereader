@@ -22,7 +22,7 @@ _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 # Windows' own numbers for keys. wx has others.
 TAB, ENTER, SHIFT, CTRL, ESCAPE, DOWN, F5 = 0x09, 0x0D, 0x10, 0x11, 0x1B, 0x28, 0x74
-DELETE = 0x2E
+LEFT, DELETE = 0x25, 0x2E
 # Page Up to Down, Insert and Delete, which the number pad has too.
 _EXTENDED = {*range(0x21, 0x29), 0x2D, 0x2E}
 

@@ -21,6 +21,7 @@ from tests.hidden_desktop import (
     DOWN,
     ENTER,
     ESCAPE,
+    LEFT,
     F5,
     SHIFT,
     TAB,
@@ -227,18 +228,23 @@ def test_filters_wait_for_cards_and_leave_the_focus_alone(tmp_path: Path) -> Non
 
 def _copy_and_paste_decks(session: Path, app: App) -> None:
     clipboard = session.parents[2] / "clipboard.txt"
+    shared = clipboard.read_text().split()[-1]
+    odyn = (session / "Decks.log").read_text(encoding="utf-8").split()[-1]
     app.wait_for("Won against Death Knight")
     # From any tab, Paste goes to the deck it kept.
     app.press(ord("V"), CTRL)
     app.wait_for("Shared, Wild Warrior, kept in StoneReader")
+    assert not any(heard.startswith("All decks") for heard in app.heard)
     app.press(ord("C"), CTRL)
-    _wait_until(lambda: clipboard.read_text().startswith("### Shared\nAAE"))
+    _wait_until(lambda: clipboard.read_text() == f"### Shared\n{shared}")
     app.press(DELETE)
+    app.wait_for("&No")
+    app.press(LEFT)
     app.wait_for("&Yes")
     app.press(ENTER)
     app.wait_for("Odyn, Wild Warrior")
     app.press(ord("C"), CTRL)
-    _wait_until(lambda: clipboard.read_text().startswith("### Odyn\nAAE"))
+    _wait_until(lambda: clipboard.read_text() == f"### Odyn\n{odyn}")
     # Hearthstone's own deck stays. The message has one button.
     app.press(DELETE)
     app.wait_for("OK")

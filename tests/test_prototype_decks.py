@@ -202,8 +202,8 @@ def test_a_pasted_deck_is_kept_until_you_remove_it(tmp_path: Path) -> None:
     assert kept(tmp_path) == []
 
 
-def test_a_bare_code_is_named_for_when_you_pasted_it(tmp_path: Path) -> None:
-    Kept(tmp_path).add(f"  {CODE}\r\n")
+def test_a_code_without_a_name_is_named_for_when_you_pasted_it(tmp_path: Path) -> None:
+    Kept(tmp_path).add(f"###\r\n  {CODE}\r\n")
 
     [title] = kept(tmp_path)
     assert title.startswith("Pasted ")
@@ -213,7 +213,7 @@ def test_a_bare_code_is_named_for_when_you_pasted_it(tmp_path: Path) -> None:
 NO_CARDS = write_deckstring([], [1], FormatType.FT_WILD)
 
 
-@pytest.mark.parametrize("text", ["", "AAEhello", CODE[:-8], SHARED[:20], NO_CARDS])
+@pytest.mark.parametrize("text", ["AAEhello", CODE[:-8], SHARED[:20], NO_CARDS])
 def test_a_text_without_a_whole_code_adds_nothing(tmp_path: Path, text: str) -> None:
     assert Kept(tmp_path).add(text) is None
     assert [*tmp_path.iterdir()] == []
@@ -224,28 +224,31 @@ def test_the_old_apps_decks_come_along_and_its_database_stays(tmp_path: Path) ->
     database = sqlite3.connect(path)
     database.execute("CREATE TABLE decks (id INTEGER, name TEXT, deckstring TEXT)")
     database.executemany(
-        "INSERT INTO decks VALUES (?, ?, ?)", [(1, "Old", CODE), (2, "Older", CODE)]
+        "INSERT INTO decks VALUES (?, ?, ?)", [(1, "Same", CODE), (2, "Same", CODE)]
     )
     database.commit()
     database.close()
     before = path.read_bytes()
 
-    [old, _older] = Kept(tmp_path).decks()
+    [old, _same] = Kept(tmp_path).decks()
     Kept(tmp_path).remove(old)
 
-    assert kept(tmp_path) == ["Older, Wild Mage, kept in StoneReader"]
+    assert kept(tmp_path) == ["Same, Wild Mage, kept in StoneReader"]
     assert path.read_bytes() == before
 
 
-def test_a_damaged_list_of_kept_decks_says_so_and_is_left_alone(tmp_path: Path) -> None:
-    (tmp_path / "decks.json").write_text("[{", encoding="utf-8")
+@pytest.mark.parametrize("damaged", ["[{", "{}", '[{"name": null, "code": "A"}]'])
+def test_a_damaged_list_of_kept_decks_says_so_and_is_left_alone(
+    tmp_path: Path, damaged: str
+) -> None:
+    (tmp_path / "decks.json").write_text(damaged, encoding="utf-8")
 
     [title] = kept(tmp_path)
     with pytest.raises(ValueError):
         Kept(tmp_path).add(CODE)
 
     assert title.startswith("StoneReader could not read the decks it keeps: ")
-    assert (tmp_path / "decks.json").read_text(encoding="utf-8") == "[{"
+    assert (tmp_path / "decks.json").read_text(encoding="utf-8") == damaged
 
 
 def test_search_finds_every_word_and_puts_the_named_card_first() -> None:

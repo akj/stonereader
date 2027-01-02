@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 _user32 = ctypes.WinDLL("user32")
 _TITLE = "StoneReader"
 _MARGIN = 8
+_BUSY = "Another program is using the clipboard. Try again."
 _SW_RESTORE = 9
 
 
@@ -185,12 +186,13 @@ class _Pages(wx.Panel):
         """Show this tab with one page selected, adding it if it's new."""
         if page not in self._pages:
             self.add(page)
-        self._tabs.SetSelection(self._tabs.FindPage(self))
+        # First, or the focus would pass through another row on the way.
         self.list.select(self._pages.index(page))
+        self._tabs.SetSelection(self._tabs.FindPage(self))
         self.list.SetFocus()
 
-    def remove_selected(self) -> None:
-        row = self.list.GetSelection()
+    def remove(self, page: Page) -> None:
+        row = self._pages.index(page)
         del self._pages[row]
         self.list.Delete(row)
         if self._pages:
@@ -380,14 +382,18 @@ class MainFrame(wx.Frame):
             _say("Choose a deck to copy its code.")
         # Hearthstone names the deck it makes from this.
         elif not _copy(f"### {page.deck.name}\n{page.deck.code}"):
-            _say("Another program is using the clipboard. Try again.")
+            _say(_BUSY)
 
     def _paste_code(self) -> None:
         if self.library is None or self.decks.is_waiting:
             _say("Your decks are still loading.")
             return
+        text = _copied()
+        if text is None:
+            _say(_BUSY)
+            return
         try:
-            deck = self.library.kept.add(_copied())
+            deck = self.library.kept.add(text)
         except Exception as exc:
             logger.exception("could not keep a deck")
             _say(f"StoneReader could not keep this deck: {exc}")
@@ -410,7 +416,7 @@ class MainFrame(wx.Frame):
                 logger.exception("could not remove a deck")
                 _say(f"StoneReader could not remove this deck: {exc}")
             else:
-                self.decks.remove_selected()
+                self.decks.remove(page)
 
     def _work(self, loading: int) -> None:
         # Loading saves games too, which two loads mustn't do at once.
@@ -498,11 +504,13 @@ def _say(text: str) -> None:
 
 
 def _asks(question: str) -> bool:
-    return wx.MessageBox(question, _TITLE, wx.YES_NO) == wx.YES
+    """Ask before something that can't be undone, so Enter alone means no."""
+    return wx.MessageBox(question, _TITLE, wx.YES_NO | wx.NO_DEFAULT) == wx.YES
 
 
 def _copy(text: str) -> bool:
     """Put a text on the clipboard, unless another program is using it."""
+    _quiet = wx.LogNull()  # wx would show an error of its own.
     wx.TheClipboard.Open()
     try:
         return wx.TheClipboard.SetData(wx.TextDataObject(text))
@@ -511,13 +519,15 @@ def _copy(text: str) -> bool:
         wx.TheClipboard.Close()
 
 
-def _copied() -> str:
-    """Return the text on the clipboard, if that's what it has."""
+def _copied() -> str | None:
+    """Return the text on the clipboard, or None if another program is using it."""
+    _quiet = wx.LogNull()
     text = wx.TextDataObject()
     wx.TheClipboard.Open()
-    wx.TheClipboard.GetData(text)
+    is_read = wx.TheClipboard.GetData(text)
     wx.TheClipboard.Close()
-    return text.GetText()
+    has_text = wx.TheClipboard.IsSupported(wx.DataFormat(wx.DF_UNICODETEXT))
+    return None if has_text and not is_read else text.GetText()
 
 
 def _go_to(window: int) -> bool:
