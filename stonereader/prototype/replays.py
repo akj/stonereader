@@ -25,8 +25,8 @@ from threading import get_ident
 from typing import Any
 from xml.etree import ElementTree
 
-from hearthstone.enums import BlockType, GameTag, GameType, PlayState
-from hslog.packets import Block, TagChange
+from hearthstone.enums import BlockType, CardType, GameTag, GameType, PlayState
+from hslog.packets import Block, CreateGame, FullEntity, TagChange
 from hsreplay.document import HSReplayDocument
 
 from stonereader.prototype.cards import Cards
@@ -154,8 +154,8 @@ def _page(path: Path, cards: Cards) -> GamePage:
     seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
-    if not all(_has_two_players(tree.packets[0].players) for tree in log.trees):
-        raise ValueError("these aren't two players")
+    if not all(map(_adds_up, log.trees)):
+        raise ValueError("it doesn't agree with itself on who's who")
     # A file that's cut short can still start like a game.
     if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
         raise ValueError("nothing happens in this game")
@@ -163,16 +163,35 @@ def _page(path: Path, cards: Cards) -> GamePage:
     return replace(page, title=f"From a file, {page.title}", file=path)
 
 
-def _has_two_players(players: list[Any]) -> bool:
-    """Return whether these are two, each with numbers that their own tags agree with."""
-    numbers, places = set(), set()
+def _adds_up(tree: Any) -> bool:
+    """Return whether a game has two players, and says who's who twice alike.
+
+    Nothing else in it shows that a file is damaged.
+    """
+    start, *rest = tree.packets
+    # Mercenaries has more. In XML, those after the second aren't with the others.
+    players = [*start.players, *(p for p in rest if isinstance(p, CreateGame.Player))]
+    cards = [each for each in rest if isinstance(each, FullEntity)]
+    listed = [
+        (entity_id(each.entity), dict(each.tags)) for each in (start, *players, *cards)
+    ]
+    known = dict(listed)
+    right: list[tuple[int, int, int | None]] = [
+        (entity_id(start.entity), CardType.GAME, None)
+    ]
     for player in players:
-        tags, place = dict(player.tags), entity_id(player.entity)
-        if tags.get(GameTag.CONTROLLER) == player.player_id:
-            numbers.add(player.player_id)
-        if tags.get(GameTag.ENTITY_ID, place) == place:
-            places.add(place)
-    return len(players) == len(numbers) == len(places) == 2
+        place, number = entity_id(player.entity), player.player_id
+        hero = known[place].get(GameTag.HERO_ENTITY, 0)
+        right += [(place, CardType.PLAYER, number), (hero, CardType.HERO, number)]
+    said = []
+    for place, _kind, _number in right:
+        tags = known.get(place, {})
+        said.append((place, tags.get(GameTag.CARDTYPE), tags.get(GameTag.CONTROLLER)))
+    return (
+        len(players) == 2
+        and right == said
+        and all(tags.get(GameTag.ENTITY_ID, place) == place for place, tags in listed)
+    )
 
 
 def _mode(log: GameLog) -> GameType:

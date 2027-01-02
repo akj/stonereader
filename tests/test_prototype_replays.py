@@ -87,8 +87,9 @@ def test_an_old_file_without_a_mode_or_turn_numbers_reads_right(tmp_path: Path) 
     ("becomes", "said"),
     [
         (
-            lambda turn: 11 if turn == 17 else turn,
-            ["Your turn 8", "Opponent's turn 8", "Your turn 6"],
+            # It was yours the first time, and then your opponent's.
+            lambda turn: {16: 9, 17: 10}.get(turn, turn),
+            ["Your turn 8", "Opponent's turn 5", "Your turn 5"],
         ),
         (
             lambda turn: turn + 10,
@@ -201,22 +202,35 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "only the start of a play, in XML": lambda path: hsreplay(
         path, FIRST_PLAY[: FIRST_PLAY.rindex("\n", 0, -1) + 1]
     ),
-    "a player with another number than it says": lambda path: _changed(
-        hsreplay(path, WIN), 'playerID="2"', 'playerID="5"'
-    ),
-    "a player with another place than it says": lambda path: _changed(
-        hsreplay(path, WIN),
-        r'<Player id="2"([^>]*)>',
-        rf'<Player id="6"\1><Tag tag="{int(GameTag.ENTITY_ID)}" value="2"/>',
-    ),
-    "a player with the other's place": lambda path: _changed(
-        hsreplay(path, WIN), '<Player id="3"', '<Player id="2"'
-    ),
     "two games": lambda path: hdtreplay(path, TWO),
     "two games without seeds": lambda path: hdtreplay(
         path, TWO.replace("tag=GAME_SEED", "tag=TURN")
     ),
 }
+
+
+# The start of the game says each of these twice, apart from who else is there.
+WHO_IS_WHO = {
+    "the game's place": ('<GameEntity id="1"', '<GameEntity id="5"'),
+    "what the game is": ('tag="202" value="1"', 'tag="202" value="3"'),
+    "a player's place": ('<Player id="2"', '<Player id="6"'),
+    "a player's number": ('playerID="2"', 'playerID="5"'),
+    "what a player is": ('tag="202" value="2"', 'tag="202" value="3"'),
+    "a player's hero": ('tag="27" value="82"', 'tag="27" value="83"'),
+    "whose hero it is": ('tag="27" value="82"', 'tag="27" value="84"'),
+    "a card's place": ('<FullEntity id="4"', '<FullEntity id="5"'),
+    "a third player": ('(<Player id="3".*?</Player>)', r"\1\1"),
+}
+
+
+@pytest.mark.parametrize("wrong", WHO_IS_WHO)
+def test_a_game_with_one_wrong_number_about_who_is_who_adds_nothing(
+    tmp_path: Path, wrong: str
+) -> None:
+    file = _changed(hsreplay(tmp_path / "file", WIN), *WHO_IS_WHO[wrong])
+
+    with pytest.raises(ValueError, match="no game StoneReader can read"):
+        Replays(tmp_path / "home").open(file, CARDS)
 
 
 def test_a_copy_changed_since_is_unreadable_and_not_another_game(
