@@ -15,6 +15,7 @@ from stonereader.prototype.kept import Kept
 from stonereader.prototype.keys import GameKeys, Key, in_hearthstone, speaker
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.pages import Page, notice
+from stonereader.prototype.replays import Replays
 from stonereader.prototype.window import Library, MainFrame, show_running
 from stonereader.services._hs_install import detect_install
 from stonereader.services._logging_config import configure_logging
@@ -41,11 +42,13 @@ def _load() -> Library:
     cards = load_cards()
     decks = load_decks(SAVED_DIR, cards, load_results(SAVED_DIR, cards))
     kept = Kept(HOME)
+    replays = Replays(HOME)
     return Library(
         decks=[*decks, *load_kept(kept, cards)],
         kept=kept,
+        replays=replays,
         cards=cards,
-        games=chain(problems, load_games(SAVED_DIR, cards)),
+        games=chain(problems, load_games(SAVED_DIR, cards), replays.load(cards)),
     )
 
 

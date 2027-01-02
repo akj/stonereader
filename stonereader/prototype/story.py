@@ -337,9 +337,9 @@ class _Story:
     def _turn(self) -> None:
         table = self.table
         mine = bool(table.players[True].tag(GameTag.CURRENT_PLAYER))
-        player = table.players[mine]
+        table.start_turn(mine)
         text = (
-            f"{'Your' if mine else "Opponent's"} turn {player.tag(GameTag.TURN)}, "
+            f"{'Your' if mine else "Opponent's"} turn {table.turn(mine)}, "
             f"{table.mana_left(mine)} mana. "
             f"You have {table.life(True)}, opponent has {table.life(False)}"
         )

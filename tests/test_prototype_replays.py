@@ -1,0 +1,355 @@
+"""Replay files from other programs, made here from a real game without its names."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import zipfile
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from hearthstone.enums import GameTag
+from hslog import LogParser
+from hsreplay.document import HSReplayDocument
+
+from stonereader.prototype.games import GamePage
+from stonereader.prototype.logs import _read_line
+from stonereader.prototype.replays import Replays
+from tests.test_prototype import CARDS, REWIND, WIN, play
+from tests.test_prototype_decks import BATTLEGROUNDS
+
+TITLE = (
+    "From a file, Won against Death Knight, Warrior, 9 turns, Ranked Wild, "
+    "January 3, 2:27 AM"
+)
+
+
+def hsreplay(path: Path, *logs: str) -> Path:
+    parser = LogParser()
+    # Other programs know the date, which the log itself doesn't say.
+    parser._current_date = datetime(2026, 1, 3, 2)
+    for line in "".join(logs).splitlines():
+        _read_line(parser, line)
+    about = {"hs_game_type": "7", "format": "1"}
+    document = HSReplayDocument.from_parser(parser, game_meta=about)
+    path.write_text(document.to_xml(), "utf-8")
+    return path
+
+
+def hdtreplay(path: Path, log: str) -> Path:
+    with zipfile.ZipFile(path, "w") as packed:
+        ended = zipfile.ZipInfo("output_log.txt", (2026, 1, 3, 2, 45, 0))
+        packed.writestr(ended, log)
+    return path
+
+
+def kept(home: Path) -> list[str]:
+    return [page.title for page in Replays(home).load(CARDS)]
+
+
+def test_both_kinds_of_file_read_like_your_own_games(tmp_path: Path) -> None:
+    [own] = play(tmp_path, WIN)
+    for file in (
+        hsreplay(tmp_path / "friend.hsreplay", WIN),
+        hdtreplay(tmp_path / "friend.hdtreplay", WIN),
+    ):
+        page = Replays(tmp_path).open(file, CARDS)
+
+        assert page.title == TITLE
+        assert page.rows == own.rows
+
+
+# From before Hearthstone numbered each player's own turns.
+UNNUMBERED = re.sub(r".*Entity=(?!GameEntity).* tag=TURN .*\n", "", WIN)
+assert UNNUMBERED != WIN
+
+
+def test_an_old_file_without_a_mode_or_turn_numbers_reads_right(tmp_path: Path) -> None:
+    [own] = play(tmp_path, WIN)
+    file = hsreplay(tmp_path / "old.hsreplay", UNNUMBERED)
+    _changed(file, r'(<Game\b[^>]*?) type="7"', r"\1")
+
+    page = Replays(tmp_path).open(file, CARDS)
+
+    assert page.title == (
+        "From a file, Won against Death Knight, Warrior, 9 turns, Unknown mode, "
+        "January 3, 2:27 AM"
+    )
+    assert page.rows == own.rows
+
+
+@pytest.mark.parametrize(
+    ("becomes", "said"),
+    [
+        (
+            # It was yours the first time, and then your opponent's.
+            lambda turn: {16: 9, 17: 10}.get(turn, turn),
+            ["Your turn 8", "Opponent's turn 5", "Your turn 5"],
+        ),
+        (
+            lambda turn: turn + 10,
+            ["Your turn 13", "Opponent's turn 13", "Your turn 14"],
+        ),
+    ],
+    ids=["the game goes back to an earlier turn", "the log starts on turn 11"],
+)
+def test_turns_without_numbers_are_counted_right_when(
+    tmp_path: Path, becomes: Callable[[int], int], said: list[str]
+) -> None:
+    # This log leaves it out when it's the first turn.
+    first = re.sub(
+        r"(.*)tag=GAME_SEED .*\n", r"\g<0>\1tag=TURN value=1\n", UNNUMBERED, count=1
+    )
+    log = re.sub(
+        r"(?<=tag=TURN value=)\d+", lambda found: str(becomes(int(found[0]))), first
+    )
+
+    page = Replays(tmp_path).open(hdtreplay(tmp_path / "old", log), CARDS)
+
+    turns = [row.text.split(",")[0] for row in page.rows if row.heading]
+    assert turns[-4:-1] == said
+    assert f", {said[-1].split()[-1]} turns, " in page.title
+
+
+def test_turns_that_were_taken_back_are_not_in_the_title(tmp_path: Path) -> None:
+    # The game goes back on your opponent's turn, and the log stops there.
+    end = UNNUMBERED.rindex("\n", 0, UNNUMBERED.index("tag=TURN value=17")) + 1
+    log = UNNUMBERED[:end].replace("tag=TURN value=16", "tag=TURN value=10")
+
+    page = Replays(tmp_path).open(hdtreplay(tmp_path / "old", log), CARDS)
+
+    assert ", 5 turns, " in page.title
+
+
+def test_battlegrounds_is_known_by_its_players_when_a_file_does_not_say(
+    tmp_path: Path,
+) -> None:
+    file = hsreplay(tmp_path / "old.hsreplay", BATTLEGROUNDS)
+    _changed(file, r'(<Game\b[^>]*?) type="7"', r"\1")
+    alone = Replays(tmp_path).open(file, CARDS)
+    team = f'<Tag tag="{int(GameTag.BACON_DUO_TEAM_ID)}" value="1"/>'
+    _changed(file, r"(<Player\b[^>]*>)", rf"\1{team}")
+    with_a_partner = Replays(tmp_path).open(file, CARDS)
+
+    assert alone.title.startswith("From a file, 2nd place, ")
+    assert with_a_partner.title.startswith("From a file, Battlegrounds Duos, ")
+
+
+def test_a_game_is_kept_once_until_you_remove_it(tmp_path: Path) -> None:
+    file = hsreplay(tmp_path / "friend.hsreplay", WIN)
+    file.chmod(stat.S_IREAD)
+    first = Replays(tmp_path).open(file, CARDS)
+    # The same file again, with another name and ending.
+    again = tmp_path / "again.xml"
+    shutil.copyfile(file, again)
+    assert Replays(tmp_path).open(again, CARDS) == first
+    assert kept(tmp_path) == [TITLE]
+
+    # A file you put there yourself isn't a copy.
+    shutil.copyfile(file, tmp_path / "files" / "mine.xml")
+    assert kept(tmp_path) == [TITLE]
+
+    assert first.file
+    Replays(tmp_path).remove(first.file)
+
+    assert kept(tmp_path) == []
+    assert file.exists()
+
+
+def _changed(file: Path, old: str, new: str) -> Path:
+    text, found = re.subn(old, new, file.read_text("utf-8"), count=1)
+    assert found
+    file.write_text(text, "utf-8")
+    return file
+
+
+def _half(whole: Path) -> Path:
+    data = whole.read_bytes()
+    whole.write_bytes(data[: len(data) // 2])
+    return whole
+
+
+def _xml(inside: str) -> Callable[[Path], Path]:
+    def write(path: Path) -> Path:
+        path.write_text(f"<HSReplay version='1.7'>{inside}</HSReplay>", "utf-8")
+        return path
+
+    return write
+
+
+def _another_zip(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as photos:
+        photos.writestr("photo.txt", "not a log")
+    return path
+
+
+TWO = REWIND + WIN
+# It stops right where the first card would be played.
+START = WIN[: WIN.rindex("\n", 0, WIN.index("BLOCK_START BlockType=PLAY")) + 1]
+# And here two lines later, before the card is out of your hand.
+FIRST_PLAY = "".join(WIN.splitlines(keepends=True)[: START.count("\n") + 2])
+DAMAGED: dict[str, Callable[[Path], Path]] = {
+    "no game": _xml(""),
+    "half a file": lambda path: _half(hsreplay(path, WIN)),
+    "another ZIP": _another_zip,
+    "an empty log": lambda path: hdtreplay(path, ""),
+    "only the start of a play": lambda path: hdtreplay(path, FIRST_PLAY),
+    "only the start of a play, in XML": lambda path: hsreplay(
+        path, FIRST_PLAY[: FIRST_PLAY.rindex("\n", 0, -1) + 1]
+    ),
+    "two games": lambda path: hdtreplay(path, TWO),
+    "two games without seeds": lambda path: hdtreplay(
+        path, TWO.replace("tag=GAME_SEED", "tag=TURN")
+    ),
+}
+
+
+# The start of the game says each of these twice, apart from who else is there.
+WHO_IS_WHO = {
+    "the game's place": ('<GameEntity id="1"', '<GameEntity id="257"'),
+    "what the game is": ('tag="202" value="1"', 'tag="202" value="3"'),
+    "a player's place": ('<Player id="2"', '<Player id="258"'),
+    "a player's number": ('playerID="2"', 'playerID="5"'),
+    "what a player is": ('tag="202" value="2"', 'tag="202" value="3"'),
+    "a player's hero": ('tag="27" value="82"', 'tag="27" value="83"'),
+    "whose hero it is": ('tag="27" value="82"', 'tag="27" value="84"'),
+    "a card's place": ('<FullEntity id="4"', '<FullEntity id="5"'),
+    "a third player": ('(<Player id="3".*?</Player>)', r"\1\1"),
+    "another game in it": ("(<GameEntity.*?</GameEntity>)(.*?)<F", r"\1\2\1<F"),
+    "one player twice": ('<Player id="2".*?(<Player id="3".*?</Player>)', r"\1\1"),
+}
+
+
+@pytest.mark.parametrize("wrong", WHO_IS_WHO)
+def test_a_game_with_one_wrong_number_about_who_is_who_adds_nothing(
+    tmp_path: Path, wrong: str
+) -> None:
+    file = _changed(hsreplay(tmp_path / "file", WIN), *WHO_IS_WHO[wrong])
+
+    with pytest.raises(ValueError, match="no game StoneReader can read"):
+        Replays(tmp_path / "home").open(file, CARDS)
+
+
+def test_a_copy_changed_since_is_unreadable_and_not_another_game(
+    tmp_path: Path,
+) -> None:
+    copy = Replays(tmp_path).open(hsreplay(tmp_path / "file", WIN), CARDS).file
+    assert copy
+    # Whoever won, lost, in a file that still reads like any other.
+    _changed(copy, r'tag="17" value="4"', 'tag="17" value="5"')
+    os.utime(copy, (0, 40_000_000_000))
+
+    assert kept(tmp_path) == ["From a file, Unreadable game"]
+
+
+def test_the_same_undated_game_from_two_days_is_one_game(tmp_path: Path) -> None:
+    files = [tmp_path / "first.hsreplay", tmp_path / "second.hsreplay"]
+    for day, file in enumerate(files, 1):
+        _changed(hsreplay(file, WIN), r'(<Game\b[^>]*?) ts="[^"]*"', r"\1")
+        os.utime(file, (day * 1_000_000_000, day * 1_000_000_000))
+
+    first, second = (Replays(tmp_path).open(file, CARDS) for file in files)
+
+    assert first == second
+    assert kept(tmp_path) == [first.title]
+
+
+@pytest.mark.parametrize("problem", DAMAGED)
+def test_a_file_without_one_whole_game_adds_nothing(
+    tmp_path: Path, problem: str
+) -> None:
+    file = DAMAGED[problem](tmp_path / "file")
+    with pytest.raises(ValueError, match="no game StoneReader can read"):
+        Replays(tmp_path / "home").open(file, CARDS)
+
+    assert [*(tmp_path / "home" / "files").iterdir()] == []
+
+
+def test_a_game_removed_while_the_others_load_is_skipped(tmp_path: Path) -> None:
+    for number in range(3):
+        file = hdtreplay(tmp_path / f"{number}", f"{WIN}\n{number}")
+        Replays(tmp_path).open(file, CARDS)
+
+    loading = Replays(tmp_path).load(CARDS)
+    first = next(loading)
+    [next_one, _last] = [
+        each for each in Replays(tmp_path).load(CARDS) if each != first
+    ]
+    assert isinstance(next_one, GamePage)
+    assert next_one.file
+    next_one.file.unlink()
+
+    assert [page.title for page in loading] == [TITLE]
+
+
+def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) -> None:
+    later = WIN.replace("D 02:27:5", "D 02:45:0")
+
+    page = Replays(tmp_path).open(hdtreplay(tmp_path / "file", f"\ufeff{later}"), CARDS)
+
+    assert page.title.endswith("January 3, 2:45 AM")
+
+
+def test_an_old_game_on_a_drive_that_is_not_there_comes_along_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    away = hsreplay(tmp_path / "away.hsreplay", WIN)
+    _old_app(tmp_path, away, hsreplay(tmp_path / "free.hsreplay", REWIND))
+    copy = shutil.copyfile
+
+    def refuse(path: Path, to: Path) -> None:
+        if path == away:
+            raise FileNotFoundError
+        copy(path, to)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(shutil, "copyfile", refuse)
+        [free] = Replays(tmp_path).load(CARDS)
+    assert isinstance(free, GamePage)
+    assert free.file
+    Replays(tmp_path).remove(free.file)
+
+    # The one you removed doesn't come along again.
+    assert kept(tmp_path) == [TITLE]
+
+
+def test_a_damaged_old_database_says_so_and_files_still_open(tmp_path: Path) -> None:
+    (tmp_path / "stonereader.db").write_bytes(b"not a database, whatever its name" * 9)
+    file = hdtreplay(tmp_path / "file", WIN)
+
+    Replays(tmp_path).open(file, CARDS)
+
+    [problem, game] = kept(tmp_path)
+    assert problem.startswith("StoneReader could not bring over your old games: ")
+    assert game == TITLE
+
+
+def _old_app(home: Path, *saved: Path) -> None:
+    with sqlite3.connect(home / "stonereader.db") as database:
+        database.execute("CREATE TABLE replays (file_path TEXT)")
+        database.executemany(
+            "INSERT INTO replays VALUES (?)", [(str(path),) for path in saved]
+        )
+    database.close()
+
+
+def test_the_old_apps_games_come_along_and_its_files_stay(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    saved = hsreplay(home / "saved.hsreplay", WIN)
+    _old_app(home, saved, home / "moved" / "gone.hsreplay")
+    before = saved.read_bytes()
+
+    [game] = Replays(home).load(CARDS)
+    assert game.title == TITLE
+    assert isinstance(game, GamePage)
+    assert game.file
+    Replays(home).remove(game.file)
+
+    assert kept(home) == []
+    assert saved.read_bytes() == before

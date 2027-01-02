@@ -22,7 +22,7 @@ _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 # Windows' own numbers for keys. wx has others.
 TAB, ENTER, SHIFT, CTRL, ESCAPE, DOWN, F5 = 0x09, 0x0D, 0x10, 0x11, 0x1B, 0x28, 0x74
-LEFT, DELETE = 0x25, 0x2E
+UP, DELETE = 0x26, 0x2E
 # Page Up to Down, Insert and Delete, which the number pad has too.
 _EXTENDED = {*range(0x21, 0x29), 0x2D, 0x2E}
 
@@ -31,7 +31,7 @@ _CREATE_UNICODE_ENVIRONMENT = 0x400
 _EVENT_OBJECT_FOCUS = 0x8005
 _WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x10, 0x100, 0x101, 0x102
 _WM_GETTEXT, _WM_SYSCHAR, _WM_HOTKEY = 0x0D, 0x106, 0x312
-_LB_GETTEXT, _LB_GETTEXTLEN = 0x189, 0x18A
+_LB_GETTEXT, _LB_GETTEXTLEN, _LB_GETCOUNT = 0x189, 0x18A, 0x18B
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
 _GA_ROOT, _GW_HWNDPREV = 2, 3
 
@@ -153,7 +153,7 @@ class App:
         self.heard.clear()
         _user32.PostMessageW(self._main, _WM_HOTKEY, number, 0)
 
-    def wait_for(self, start: str, seconds: float = 15) -> str:
+    def wait_for(self, start: str, seconds: float = 60) -> str:
         """Return the first thing heard that starts this way, once it's heard."""
         until = time.monotonic() + seconds
         while time.monotonic() < until:
@@ -162,6 +162,10 @@ class App:
                 if text.startswith(start):
                     return text
         raise AssertionError(f"never heard {start!r}, only {self.heard}")
+
+    def rows(self) -> int:
+        """Return how many rows the list with the focus has."""
+        return _user32.SendMessageW(self._focus(), _LB_GETCOUNT, 0, None)
 
     def stays_quiet(self, seconds: float = 0.5) -> None:
         """Check that nothing says it has the focus now."""

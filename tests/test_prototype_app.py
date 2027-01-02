@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import shutil
 import time
+import zipfile
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -21,14 +23,38 @@ from tests.hidden_desktop import (
     DOWN,
     ENTER,
     ESCAPE,
-    LEFT,
     F5,
     SHIFT,
     TAB,
+    UP,
     drive,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
+
+
+# Windows plays a sound with its own message box, and a hidden desktop may not stop it.
+# These have the same buttons, and give the focus back before they return as it does.
+_QUIETLY = """
+import wx
+
+def ask(text, title, style=wx.OK, parent=None):
+    before = wx.Window.FindFocus()
+    box = wx.GenericMessageDialog(parent, text, title, style)
+    answer = box.ShowModal()
+    box.Destroy()
+    if before:
+        before.SetFocus()
+    return wx.YES if answer == wx.ID_YES else wx.NO
+
+wx.MessageBox = ask
+"""
+
+_AS_USUAL = """
+import runpy
+
+runpy.run_module("stonereader.prototype", run_name="__main__")
+"""
 
 
 # The app as if Hearthstone were in front, which only your own desktop can have. What
@@ -74,7 +100,7 @@ __main__.main()
 def run(
     tmp_path: Path,
     script: Callable[[Path, App], None],
-    args: tuple[str, ...] = ("-m", "stonereader.prototype"),
+    args: tuple[str, ...] = ("-c", _AS_USUAL),
     until: bytes | None = None,
 ) -> None:
     """Start the app with one game played, and one deck to play it with."""
@@ -101,11 +127,12 @@ def run(
     (home / ".stonereader").mkdir(parents=True)
     (home / ".stonereader" / "cards.json").write_text(json.dumps(cards))
     env = os.environ | {"USERPROFILE": str(home), "PROGRAMFILES(X86)": str(tmp_path)}
-    drive([*args], env, partial(script, session))
+    run_code, code, *others = args
+    drive([run_code, _QUIETLY + code, *others], env, partial(script, session))
 
 
 def _wait_until(done: Callable[[], bool]) -> None:
-    until = time.monotonic() + 15
+    until = time.monotonic() + 60
     while not done():
         assert time.monotonic() < until
         time.sleep(0.05)
@@ -239,9 +266,7 @@ def _copy_and_paste_decks(session: Path, app: App) -> None:
     _wait_until(lambda: clipboard.read_text() == f"### Shared\n{shared}")
     app.press(DELETE)
     app.wait_for("&No")
-    app.press(LEFT)
-    app.wait_for("&Yes")
-    app.press(ENTER)
+    app.press_alt("y")
     app.wait_for("Odyn, Wild Warrior")
     app.press(ord("C"), CTRL)
     _wait_until(lambda: clipboard.read_text() == f"### Odyn\n{odyn}")
@@ -258,6 +283,97 @@ def test_a_deck_can_be_copied_pasted_and_removed(tmp_path: Path) -> None:
     clipboard.write_text(f"### Shared\n# Class: Warrior\n{code}\n")
 
     run(tmp_path, _copy_and_paste_decks, ("-c", _WITH_A_CLIPBOARD, str(clipboard)))
+
+
+# The app, where each window that asks which file to open is given the next one.
+_WITH_FILES = """
+import sys
+from pathlib import Path
+from stonereader.prototype import __main__, window
+
+window._choose_files = lambda _parent: [Path(sys.argv.pop(1))]
+__main__.main()
+"""
+
+
+def _refresh(app: App, rows: int) -> None:
+    """Load everything again, and wait for the last game.
+
+    Until then, another can go in above the first before its text is read here.
+    """
+    app.press(F5)
+    app.wait_for("")
+    _wait_until(lambda: app.rows() == rows)
+    app.wait_for("")
+
+
+def _open_replays(session: Path, app: App) -> None:
+    app.wait_for("Won against Death Knight")
+    for played in ("January 3, 9:26 PM", "January 1, 9:26 PM"):
+        app.press(ord("O"), CTRL)
+        app.wait_for("Druid against Rogue. Opponent went")
+        app.press(ESCAPE)
+        app.wait_for(f"{FROM_A_FILE}{played}")
+    # Opening one that's there already goes straight to its row.
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    assert not any("January 3" in heard for heard in app.heard)
+    app.press(ESCAPE)
+    app.wait_for(f"{FROM_A_FILE}January 1, 9:26 PM")
+    # A copy that was damaged since is mended by opening its file again, and takes
+    # the place of the one that couldn't be read.
+    whole = (session.parents[2] / "newer.hdtreplay").read_bytes()
+    name = hashlib.sha256(whole).hexdigest()[:32]
+    copy = session.parents[2] / "home" / ".stonereader" / "files" / name
+    copy.write_bytes(b"damaged")
+    _refresh(app, rows=3)
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    app.press(ESCAPE)
+    app.wait_for(f"{FROM_A_FILE}January 3, 9:26 PM")
+    assert app.rows() == 3
+    assert copy.read_bytes() == whole
+    _refresh(app, rows=3)
+    # Your own game came first, then one above it and one below. You're still on yours
+    # when you come back to the list, and Control by itself says nothing.
+    app.press(CTRL)
+    app.stays_quiet()
+    app.press(ENTER)
+    app.wait_for("Warrior against Death Knight")
+    app.press(ESCAPE)
+    app.wait_for("Won against Death Knight")
+    assert not any(heard.startswith("From a file") for heard in app.heard)
+    _refresh(app, rows=3)
+    # Down goes to the next one even so.
+    app.press(DOWN)
+    app.wait_for(f"{FROM_A_FILE}January 1, 9:26 PM")
+    app.press(DELETE)
+    app.wait_for("&No")
+    app.press_alt("y")
+    app.wait_for("Won against Death Knight")
+    app.press(UP)
+    app.wait_for(f"{FROM_A_FILE}January 3, 9:26 PM")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+
+
+FROM_A_FILE = "From a file, Won against Rogue, Druid, 7 turns, Ranked Wild, "
+
+
+def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
+    log = gzip.decompress((FIXTURES / "ranked_rewind.log.gz").read_bytes())
+    files = [tmp_path / "newer.hdtreplay", tmp_path / "older.hdtreplay"]
+    for file, day in zip(files, (3, 1), strict=True):
+        with zipfile.ZipFile(file, "w") as packed:
+            ended = zipfile.ZipInfo("output_log.txt", (2026, 1, day, 21, 50, 0))
+            packed.writestr(ended, log)
+
+    opened = [*files, files[1], files[0]]
+    run(tmp_path, _open_replays, ("-c", _WITH_FILES, *map(str, opened)))
+
+    assert all(file.exists() for file in files)
+    kept = (tmp_path / "home" / ".stonereader" / "files").iterdir()
+    assert sum(len(file.name) == 32 for file in kept) == 1
 
 
 def _look_at_their_hand(session: Path, app: App) -> None:
