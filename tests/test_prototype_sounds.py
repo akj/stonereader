@@ -39,6 +39,10 @@ CARDS = Cards(
         },
         {"id": "EDR_001", "name": "Hopeful Dryad", "type": "MINION"},
         {"id": "CORE_EDR_001", "name": "Babbling Bookcase", "type": "MINION"},
+        {"id": "OG_042", "name": "Y'Shaarj", "type": "MINION"},
+        {"id": "OG_133", "name": "N'Zoth", "type": "MINION"},
+        {"id": "HERO_11", "name": "The Lich King", "type": "HERO"},
+        {"id": "HERO_01a", "name": "Magni Bronzebeard", "type": "HERO"},
         {"id": "HERO_08", "name": "Jaina", "type": "HERO"},
         *(
             {"id": card_id, "name": name, "type": "HERO", "artist": artist, **more}
@@ -54,6 +58,7 @@ CARDS = Cards(
                 ("Lady Vashj", "James Ryman", {}, "BTA_BOSS_24h", "BG23_HERO_304"),
                 ("Deathwing", "James Ryman", {"collectible": True}, "HERO_01c"),
                 ("Deathwing", "Mooncolony", {"collectible": True}, "HERO_01bn"),
+                ("Nobody's", None, {"collectible": True}, "HERO_98", "HERO_99"),
             )
             for card_id in ids
         ),
@@ -119,13 +124,30 @@ def test_a_clip_is_only_for_the_longest_card_id_in_its_name(
         "VO_EDR_001_Female_Dryad_Attack_01",
         "HeroSkin_HopefulDryad_EDR_001 _Death_Sound",
         "VO_CORE_EDR_001_Male_Bookcase_Play_01",
+        "CORE_EDR_001 BabblingBookcase_ Attack",
         "VO_EDR_001a_Female_Dryad_Trigger_01",
         # A skin that's newer than the card data.
         "VO_EDR_001_SKIN_A_Female_Dryad_Trigger_01",
     )
 
     assert find("EDR_001") == ["Attack", "Death"]
-    assert find("CORE_EDR_001") == ["Play"]
+    assert find("CORE_EDR_001") == ["Play", "Attack"]
+
+
+def test_a_clip_named_after_the_wrong_card_goes_to_the_right_one(
+    program_files: Path,
+) -> None:
+    write_hearthstone(
+        program_files,
+        "VO_OG_042_Male_OldGod_Play_01",
+        "VO_OG_133_Male_OldGod_Attack_01",
+        "VO_HERO_11_Male_Human_Greetings_01",
+        "VO_HERO_11_Threaten_08",
+    )
+
+    assert (find("OG_042"), find("OG_133")) == (["Attack"], ["Play"])
+    # Only the lines that don't say who speaks are Magni's.
+    assert (find("HERO_11"), find("HERO_01a")) == (["Greetings"], ["Threaten"])
 
 
 def test_a_card_without_its_own_sounds_has_those_of_the_one_it_copies(
@@ -155,14 +177,16 @@ def test_a_card_has_no_sounds_from_another_that_only_shares_its_name(
         "VO_HERO_10aw_Attack",
         "VO_BTA_BOSS_24h_Attack",
         "VO_HERO_01bn_Attack",
+        "VO_HERO_98_Attack",
     )
 
     # Kerrigan has a skin for each of several classes.
     assert find("HERO_05az") == ["Attack"]
-    # The others are a boss, a tavern hero, another skin and a token.
+    # The others are a boss, a tavern hero, two skins that may not match and a token.
     assert find("HERO_02e") == ["No sounds found for Lady Vashj"]
     assert find("BG23_HERO_304") == ["No sounds found for Lady Vashj"]
     assert find("HERO_01c") == ["No sounds found for Deathwing"]
+    assert find("HERO_99") == ["No sounds found for Nobody's"]
     assert find("AT_041") == ["No sounds found for Wild Knight"]
 
 

@@ -29,7 +29,7 @@ _MAX_AGE_SECONDS = 24 * 60 * 60
 _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
 # The facts about a card that are used here, by what each should be.
 _TEXTS = {"id", "name", "type", "set", "text", "flavor", "rarity"}
-_TEXTS |= {"cardClass", "spellSchool"}
+_TEXTS |= {"cardClass", "spellSchool", "artist"}
 _NUMBERS = {"dbfId", "cost", "attack", "health", "durability", "techLevel"}
 _NUMBERS |= {"battlegroundsNormalDbfId"}
 _LISTS = {"classes", "races"}
@@ -201,11 +201,12 @@ def _is_reprint(card: dict[str, Any], other: dict[str, Any]) -> bool:
 
     For one you can collect, that's another you can collect, not its token or a boss.
     Heroes share names more than any: Lady Vashj is a skin, a boss and a tavern hero,
-    each with her own lines. So they need the same artist too.
+    each with her own lines. So they need the same artist too, and it has to be known.
     """
     both = card.get("collectible") and other.get("collectible")
     if card.get("type") == "HERO":
-        return bool(both and card.get("artist") == other.get("artist"))
+        artist = card.get("artist")
+        return bool(both and artist and artist == other.get("artist"))
     return bool(both or not card.get("collectible"))
 
 

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from stonereader.prototype.files import write
+from stonereader.prototype.misnamed import MISNAMED
 from stonereader.prototype.pages import Card
 from stonereader.services._hs_install import detect_install
 
@@ -44,6 +45,7 @@ _EVENT = re.compile(
     r"(?:^|_)((?:Play|EnterPlay|Attack|Death|Trigger|Error|Stinger)\d*(?:_.*)?)$", re.I
 )
 _FIRST = ("Play", "Attack", "Death", "Trigger")
+_MISNAMED = {start.casefold(): card.casefold() for start, card in MISNAMED.items()}
 
 
 @dataclass(frozen=True)
@@ -86,8 +88,9 @@ def _file(
     """File what these cards' clips are called, and the clips, under their card's id."""
     sought = {each.casefold() for card in cards for each in card.ids}
     every_id = sought | {each.casefold() for each in cards[0].every_id}
-    # Few of the 70,000 clips have one of these ids in them.
-    has_one = re.compile("|".join(map(re.escape, sought))).search
+    # Few of the 70,000 clips have one of these ids, or a wrong one, in their names.
+    wrong = {start for start, card_id in _MISNAMED.items() if card_id in sought}
+    has_one = re.compile("|".join(map(re.escape, sought | wrong))).search
     filed: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for clip in clips:
         if has_one(clip.casefold()):
@@ -99,18 +102,29 @@ def _file(
 
 
 def _named(clip: str, every_id: set[str]) -> tuple[str, str]:
-    """Return the longest card id in a clip's name, and what comes after it.
+    """Return the card a clip is for, and what comes after the id in its name.
 
-    "VO_CORE_EDR_001_Male_Bookcase_Play_01" has EDR_001 in it, which is another card.
-    Some names have a stray space, as in "TRL_542 _Oondasta_Play".
+    That's the longest id: "VO_CORE_EDR_001_Male_Bookcase_Play_01" has EDR_001 in it
+    too, which is another card. A space can stand beside or in place of the underscore
+    after it, as in "TRL_542 _Oondasta_Play" and "SC_764 Sentry_Play".
     """
-    words = [word.strip() for word in clip.split("_")]
+    name = re.sub(r" *_ *", "_", clip.strip())
+    words = [*re.finditer(r"[^_ ]+", name)]
     for size in range(len(words), 0, -1):
         for start in range(len(words) - size + 1):
-            card_id = "_".join(words[start : start + size]).casefold()
+            last = start + size
+            card_id = "_".join(word[0] for word in words[start:last]).casefold()
             if card_id in every_id:
-                return card_id, "_".join(words[start + size :])
+                rest = name[words[last - 1].end() :].lstrip("_ ")
+                return _really(card_id, rest), rest
     return "", ""
+
+
+def _really(card_id: str, rest: str) -> str:
+    """Return the card a clip is for, if its name has another's id."""
+    words = [card_id, *rest.casefold().split("_")]
+    starts = ("_".join(words[:size]) for size in range(len(words), 0, -1))
+    return next((_MISNAMED[start] for start in starts if start in _MISNAMED), card_id)
 
 
 def _numbered(named: list[tuple[str, str]]) -> list[tuple[str, str]]:
