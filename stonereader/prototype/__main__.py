@@ -9,8 +9,9 @@ from pathlib import Path
 import wx
 
 from stonereader.prototype.cards import load_cards
-from stonereader.prototype.decks import load_decks
+from stonereader.prototype.decks import load_decks, load_kept
 from stonereader.prototype.games import load_games, load_results, save_logs
+from stonereader.prototype.kept import Kept
 from stonereader.prototype.keys import GameKeys, Key, in_hearthstone, speaker
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.pages import Page, notice
@@ -18,7 +19,8 @@ from stonereader.prototype.window import Library, MainFrame, show_running
 from stonereader.services._hs_install import detect_install
 from stonereader.services._logging_config import configure_logging
 
-SAVED_DIR = Path.home() / ".stonereader" / "games"
+HOME = Path.home() / ".stonereader"
+SAVED_DIR = HOME / "games"
 
 
 def _logs_dir() -> Path | None:
@@ -37,8 +39,11 @@ def _load() -> Library:
     else:
         problems = save_logs(logs, SAVED_DIR)
     cards = load_cards()
+    decks = load_decks(SAVED_DIR, cards, load_results(SAVED_DIR, cards))
+    kept = Kept(HOME)
     return Library(
-        decks=load_decks(SAVED_DIR, cards, load_results(SAVED_DIR, cards)),
+        decks=[*decks, *load_kept(kept, cards)],
+        kept=kept,
         cards=cards,
         games=chain(problems, load_games(SAVED_DIR, cards)),
     )

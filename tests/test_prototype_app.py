@@ -14,7 +14,18 @@ from pathlib import Path
 from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
-from tests.hidden_desktop import CTRL, DOWN, ENTER, ESCAPE, F5, SHIFT, TAB, App, drive
+from tests.hidden_desktop import (
+    App,
+    CTRL,
+    DELETE,
+    DOWN,
+    ENTER,
+    ESCAPE,
+    F5,
+    SHIFT,
+    TAB,
+    drive,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 
@@ -42,6 +53,19 @@ class Windows:
 keys._user32 = window._user32 = Windows()
 __main__.in_hearthstone = lambda: True
 __main__.speaker = lambda: print
+__main__.main()
+"""
+
+
+# Every desktop shares one clipboard, which is yours. This one is a file.
+_WITH_A_CLIPBOARD = """
+import sys
+from pathlib import Path
+from stonereader.prototype import __main__, window
+
+clipboard = Path(sys.argv[1])
+window._copied = lambda: clipboard.read_text()
+window._copy = lambda text: clipboard.write_text(text) > 0
 __main__.main()
 """
 
@@ -77,6 +101,13 @@ def run(
     (home / ".stonereader" / "cards.json").write_text(json.dumps(cards))
     env = os.environ | {"USERPROFILE": str(home), "PROGRAMFILES(X86)": str(tmp_path)}
     drive([*args], env, partial(script, session))
+
+
+def _wait_until(done: Callable[[], bool]) -> None:
+    until = time.monotonic() + 15
+    while not done():
+        assert time.monotonic() < until
+        time.sleep(0.05)
 
 
 def _look_back(session: Path, app: App) -> None:
@@ -194,6 +225,35 @@ def test_filters_wait_for_cards_and_leave_the_focus_alone(tmp_path: Path) -> Non
     run(tmp_path, _filter_cards, ("-c", _SLOW_CARDS, str(tmp_path / "ready")))
 
 
+def _copy_and_paste_decks(session: Path, app: App) -> None:
+    clipboard = session.parents[2] / "clipboard.txt"
+    app.wait_for("Won against Death Knight")
+    # From any tab, Paste goes to the deck it kept.
+    app.press(ord("V"), CTRL)
+    app.wait_for("Shared, Wild Warrior, kept in StoneReader")
+    app.press(ord("C"), CTRL)
+    _wait_until(lambda: clipboard.read_text().startswith("### Shared\nAAE"))
+    app.press(DELETE)
+    app.wait_for("&Yes")
+    app.press(ENTER)
+    app.wait_for("Odyn, Wild Warrior")
+    app.press(ord("C"), CTRL)
+    _wait_until(lambda: clipboard.read_text().startswith("### Odyn\nAAE"))
+    # Hearthstone's own deck stays. The message has one button.
+    app.press(DELETE)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("Odyn, Wild Warrior")
+
+
+def test_a_deck_can_be_copied_pasted_and_removed(tmp_path: Path) -> None:
+    clipboard = tmp_path / "clipboard.txt"
+    code = write_deckstring([(2, 1)], [1], FormatType.FT_WILD)
+    clipboard.write_text(f"### Shared\n# Class: Warrior\n{code}\n")
+
+    run(tmp_path, _copy_and_paste_decks, ("-c", _WITH_A_CLIPBOARD, str(clipboard)))
+
+
 def _look_at_their_hand(session: Path, app: App) -> None:
     app.wait_for("Unfinished against Death Knight")
     app.hotkey(2)
@@ -206,10 +266,7 @@ def _look_at_their_hand(session: Path, app: App) -> None:
     app.press(ESCAPE)
     # The test ends by closing every window, which mustn't count as Escape.
     asked = session.parents[2] / "asked.txt"
-    until = time.monotonic() + 15
-    while "front 777" not in asked.read_text():
-        assert time.monotonic() < until
-        time.sleep(0.05)
+    _wait_until(lambda: "front 777" in asked.read_text())
 
 
 def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) -> None:
