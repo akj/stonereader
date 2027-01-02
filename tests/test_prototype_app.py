@@ -391,9 +391,14 @@ def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
     assert sum(len(file.name) == 32 for file in kept) == 1
 
 
+def _heard(folder: Path) -> str:
+    """Return what would have played so far."""
+    file = folder / "heard.txt"
+    return file.read_text() if file.exists() else ""
+
+
 def _listen(session: Path, app: App) -> None:
     folder = session.parents[2]
-    heard = folder / "heard.txt"
     app.wait_for("Won against Death Knight")
     app.press(SOUNDS, CTRL)
     app.wait_for("Select a card first")
@@ -429,15 +434,16 @@ def _listen(session: Path, app: App) -> None:
     home = folder / "home" / ".stonereader"
     _wait_until(lambda: any(home.glob("audio_index_*.json")))
     app.stays_quiet()
-    heard.write_text("")
+    # Nor has anything played. With nothing selected yet, Enter plays the first.
+    assert _heard(folder) == ""
     app.press(ENTER)
-    _wait_until(lambda: "Play" in heard.read_text())
+    _wait_until(lambda: "Play" in _heard(folder))
     app.press(TAB, SHIFT)
     app.wait_for("Play")
     app.press(DOWN)
     app.wait_for("Attack")
     app.press(ENTER)
-    _wait_until(lambda: "Attack" in heard.read_text())
+    _wait_until(lambda: "Attack" in _heard(folder))
     app.press(DOWN)
     app.wait_for("Death")
     # Windows won't play this one.
@@ -447,7 +453,6 @@ def _listen(session: Path, app: App) -> None:
     app.wait_for("Death")
     app.press(ESCAPE)
     app.wait_for("Shield Block, 2 mana, spell.")
-    _wait_until(lambda: "stop" in heard.read_text())
     # From a deck.
     app.press(TAB, CTRL)
     app.wait_for("Won against Death Knight")
@@ -461,6 +466,17 @@ def _listen(session: Path, app: App) -> None:
     app.wait_for("Play")
     app.press(ESCAPE)
     app.wait_for("Shield Block, 2 copies")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Play")
+    app.press(ENTER)
+    _wait_until(lambda: _heard(folder).count("Play") == 2)
+    # Closing another window's list leaves this one's sound alone.
+    app.go_to_main_window()
+    app.wait_for("Odyn, Wild Warrior")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Select a card first")
+    app.press(ESCAPE)
+    app.wait_for("Odyn, Wild Warrior")
 
 
 def test_a_cards_sounds_play_only_on_enter_and_stop_with_their_list(
@@ -473,11 +489,17 @@ def test_a_cards_sounds_play_only_on_enter_and_stop_with_their_list(
     run(tmp_path, _listen, ("-c", _SILENT, str(tmp_path)))
 
     # 7 is to carry on meanwhile, from memory, without a beep if it can't.
-    assert (tmp_path / "heard.txt").read_text().split("\n")[:4] == [
-        "CORE_EX1_606_Play, 7",
-        "CORE_EX1_606_Attack, 7",
-        "CORE_EX1_606_Death, 7",
+    assert _heard(tmp_path).splitlines() == [
         "stop",
+        "CORE_EX1_606_Play, 7",
+        "stop",
+        "CORE_EX1_606_Attack, 7",
+        "stop",
+        "CORE_EX1_606_Death, 7",
+        "stop",  # Its list closed.
+        "stop",
+        "CORE_EX1_606_Play, 7",
+        "stop",  # Everything closed.
     ]
 
 
@@ -492,8 +514,7 @@ def _look_at_their_hand(session: Path, app: App) -> None:
     app.press(SOUNDS, CTRL)
     app.wait_for("Play")
     app.press(ENTER)
-    heard = session.parents[2] / "heard.txt"
-    _wait_until(heard.exists)
+    _wait_until(lambda: "Play" in _heard(session.parents[2]))
     # Pressed again later, it replaces the list from before, sound and all.
     app.hotkey(2)
     app.wait_for("9 cards in hand, 30 in deck")
@@ -501,7 +522,8 @@ def _look_at_their_hand(session: Path, app: App) -> None:
     # The test ends by closing every window, which mustn't count as Escape.
     asked = session.parents[2] / "asked.txt"
     _wait_until(lambda: "front 777" in asked.read_text())
-    _wait_until(lambda: heard.read_text() == "GAME_005_Play, 7\nstop\n")
+    played = "stop\nGAME_005_Play, 7\nstop\n"
+    _wait_until(lambda: _heard(session.parents[2]) == played)
 
 
 def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) -> None:

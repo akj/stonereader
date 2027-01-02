@@ -10,10 +10,11 @@ import ctypes
 import gc
 import hashlib
 import json
+import logging
 import re
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -22,6 +23,8 @@ from typing import Any
 from stonereader.prototype.files import write
 from stonereader.prototype.pages import Card
 from stonereader.services._hs_install import detect_install
+
+logger = logging.getLogger(__name__)
 
 INDEX_DIR = Path.home() / ".stonereader"
 
@@ -63,40 +66,62 @@ def find(cards: tuple[Card, ...], stopped: threading.Event) -> list[Sound]:
     if install is None or not (install / _VERSION).is_file():
         return [Sound("Sounds come from Hearthstone, which isn't in Program Files")]
     clips = _clips(install, stopped)
-    return [
-        Sound(f"{card.name}: {sound.text}", sound.bundle, sound.clip)
-        if sound.clip and len(cards) > 1
-        else sound
-        for card in cards
-        for sound in _sounds(card, clips)
-    ]
+    filed = _file(clips, cards)
+    found = []
+    for card in cards:
+        # The first of its ids with any sounds has them all.
+        each = (filed.get(card_id.casefold()) for card_id in card.ids)
+        named = next(filter(None, each), [])
+        if not named:
+            found.append(Sound(f"No sounds found for {card.name}"))
+        whose = f"{card.name}: " if len(cards) > 1 else ""
+        for label, clip in _numbered(named):
+            found.append(Sound(f"{whose}{label}", clips[clip], clip))
+    return found
 
 
-def _sounds(card: Card, clips: dict[str, str]) -> list[Sound]:
-    """Return the sounds under the first of a card's ids that has any."""
-    ids = "|".join(map(re.escape, card.ids))
-    # Some have the card's name before its id. A skin has sounds of its own.
-    belongs = re.compile(
-        rf"(?:(?:VO|SFX)_)*(?:[a-z ]+_)?({ids})(?:_(?!SKIN_)(.*))?$", re.I
-    )
-    found: dict[str, list[tuple[str, str]]] = defaultdict(list)
+def _file(
+    clips: Iterable[str], cards: tuple[Card, ...]
+) -> dict[str, list[tuple[str, str]]]:
+    """File what these cards' clips are called, and the clips, under their card's id."""
+    sought = {each.casefold() for card in cards for each in card.ids}
+    every_id = sought | {each.casefold() for each in cards[0].every_id}
+    # Few of the 70,000 clips have one of these ids in them.
+    has_one = re.compile("|".join(map(re.escape, sought))).search
+    filed: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for clip in clips:
-        if match := belongs.match(clip):
-            found[match[1].casefold()].append((_label(match[2] or ""), clip))
-    for card_id in card.ids:
-        if here := found.get(card_id.casefold()):
-            break
-    else:
-        return [Sound(f"No sounds found for {card.name}")]
+        if has_one(clip.casefold()):
+            card_id, rest = _named(clip, every_id)
+            # A skin that's newer than the card data has an id nobody knows yet.
+            if not rest.upper().startswith("SKIN_"):
+                filed[card_id].append((_label(rest), clip))
+    return filed
+
+
+def _named(clip: str, every_id: set[str]) -> tuple[str, str]:
+    """Return the longest card id in a clip's name, and what comes after it.
+
+    "VO_CORE_EDR_001_Male_Bookcase_Play_01" has EDR_001 in it, which is another card.
+    """
+    words = clip.split("_")
+    for size in range(len(words), 0, -1):
+        for start in range(len(words) - size + 1):
+            card_id = "_".join(words[start : start + size]).casefold()
+            if card_id in every_id:
+                return card_id, "_".join(words[start + size :])
+    return "", ""
+
+
+def _numbered(named: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Put the usual sounds first, and number those that are called the same."""
     usual = {label: number for number, label in enumerate(_FIRST)}
-    here.sort(key=lambda each: (usual.get(each[0], len(usual)), each))
     told: Counter[str] = Counter()
-    sounds = []
-    for label, clip in here:
+    numbered = []
+    for label, clip in sorted(named, key=lambda s: (usual.get(s[0], len(usual)), s)):
         told[label] += 1
         text = f"{label} {told[label]}" if told[label] > 1 else label
-        sounds.append(Sound(text, clips[clip], clip))
-    return sounds
+        numbered.append((text, clip))
+    return numbered
 
 
 def _label(rest: str) -> str:
@@ -124,7 +149,8 @@ def _clips(install: Path, stopped: threading.Event) -> dict[str, str]:
     with _scanning:
         try:
             clips = json.loads(index.read_bytes())["clips"]
-            return {clip["name"]: clip["bundle"] for clip in clips}
+            if clips:
+                return {clip["name"]: clip["bundle"] for clip in clips}
         except (OSError, KeyError, TypeError, ValueError):
             pass  # There is none yet, or it was damaged.
         found = {}
@@ -136,9 +162,14 @@ def _clips(install: Path, stopped: threading.Event) -> dict[str, str]:
                 bundle = path.relative_to(install).as_posix()
                 names = [clip.peek_name() for clip in load(bundle)]
                 found |= {name: bundle for name in names if name}
+        if not found:
+            return {}  # Hearthstone may still be installing, so look again next time.
         clips = [{"bundle": bundle, "name": name} for name, bundle in found.items()]
         contents = {"schema": 1, "build": version, "clips": clips}
-        write(index, json.dumps(contents, separators=(",", ":")).encode())
+        try:
+            write(index, json.dumps(contents, separators=(",", ":")).encode())
+        except OSError:
+            logger.exception("could not save %s", index)
     return found
 
 

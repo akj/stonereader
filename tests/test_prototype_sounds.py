@@ -21,13 +21,18 @@ CARDS = Cards(
         {"id": "AT_041t", "name": "Wild Knight", "type": "MINION"},
         {"id": "A_BOSS", "name": "Wild Knight", "type": "MINION"},
         {"id": "CORE_AT_041", "name": "Wild Knight", "type": "MINION"},
+        {"id": "BG_KNIGHT", "name": "Wild Knight", "type": "MINION", "dbfId": 7},
         {
-            "id": "AT_041_G",
+            "id": "BG_KNIGHT_G",
             "name": "Wild Knight",
             "type": "MINION",
-            "battlegroundsNormalDbfId": 1,
+            "battlegroundsNormalDbfId": 7,
         },
+        {"id": "EDR_001", "name": "Hopeful Dryad", "type": "MINION"},
+        {"id": "CORE_EDR_001", "name": "Babbling Bookcase", "type": "MINION"},
         {"id": "HERO_08", "name": "Jaina", "type": "HERO"},
+        {"id": "HERO_01a", "name": "Magni", "type": "HERO"},
+        {"id": "TB_BaconShopBob_SKIN_M", "name": "Magni", "type": "HERO"},
         {"id": "CS2_029", "name": "Fireball", "type": "SPELL"},
     ]
 )
@@ -64,10 +69,6 @@ def test_sounds_are_called_what_happens_with_the_usual_first(
         "WoW_HERO_08_Jaina_Proudmoore_EnterPlay1",
         "VO_Hero_08_ATTACK_02",
         "HERO_08",
-        # These belong to others.
-        "VO_HERO_08_SKIN_A_Female_Human_Play_01",
-        "VO_HERO_08a_Female_Human_Play_01",
-        "VO_TB_BaconShop_HERO_08_Female_Human_Play_01",
     )
 
     assert find("HERO_08") == [
@@ -86,15 +87,42 @@ def test_sounds_are_called_what_happens_with_the_usual_first(
     ]
 
 
+def test_a_clip_is_only_for_the_longest_card_id_in_its_name(
+    program_files: Path,
+) -> None:
+    write_hearthstone(
+        program_files,
+        "VO_EDR_001_Female_Dryad_Attack_01",
+        "HeroSkin_HopefulDryad_EDR_001_Death_Sound",
+        "VO_CORE_EDR_001_Male_Bookcase_Play_01",
+        "VO_EDR_001a_Female_Dryad_Trigger_01",
+        # A skin that's newer than the card data.
+        "VO_EDR_001_SKIN_A_Female_Dryad_Trigger_01",
+    )
+
+    assert find("EDR_001") == ["Attack", "Death"]
+    assert find("CORE_EDR_001") == ["Play"]
+
+
 def test_a_card_without_its_own_sounds_has_those_of_the_one_it_copies(
     program_files: Path,
 ) -> None:
     write_hearthstone(
-        program_files, "A_BOSS_Taunt", "AT_041t_Trigger", "AT_041_Play", "AT_041_Death"
+        program_files,
+        "A_BOSS_Taunt",
+        "AT_041t_Trigger",
+        "AT_041_Play",
+        "AT_041_Death",
+        "BG_KNIGHT_Attack",
+        "VO_TB_BaconShopBob_SKIN_M_Male_Dwarf_Triple_01",
     )
 
-    assert find("CORE_AT_041") == find("AT_041_G") == ["Play", "Death"]
+    assert find("CORE_AT_041") == ["Play", "Death"]
     assert find("AT_041t") == ["Trigger"]
+    # A golden minion says which one it copies, and it isn't the one you can collect.
+    assert find("BG_KNIGHT_G") == ["Attack"]
+    # A bartender only shares a name.
+    assert find("HERO_01a") == ["No sounds found for Magni"]
 
 
 def test_each_of_a_rows_cards_says_what_it_has(program_files: Path) -> None:
@@ -146,6 +174,31 @@ def test_bundles_are_read_once_for_each_version_of_hearthstone(
     assert find("AT_041") == ["Death"]
 
 
+def test_no_sounds_at_all_are_looked_for_again(program_files: Path) -> None:
+    write_hearthstone(program_files)
+    index = program_files / "index" / "audio_index_b19f8edae2ee6c22.json"
+
+    assert find("AT_041") == ["No sounds found for Wild Knight"]
+    assert not index.exists()
+
+    # The app before this one saved that too.
+    index.parent.mkdir()
+    index.write_text('{"schema": 1, "build": "b19f8edae2ee6c22", "clips": []}')
+    write_hearthstone(program_files, "AT_041_Play")
+    assert find("AT_041") == ["Play"]
+
+
+def test_sounds_are_found_even_if_they_cannot_be_saved(
+    program_files: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_hearthstone(program_files, "AT_041_Play")
+    in_the_way = program_files / "file"
+    in_the_way.touch()
+    monkeypatch.setattr(sounds, "INDEX_DIR", in_the_way)
+
+    assert find("AT_041") == ["Play"]
+
+
 def test_finding_that_was_stopped_is_not_taken_for_everything(
     program_files: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -163,6 +216,7 @@ def test_finding_that_was_stopped_is_not_taken_for_everything(
         patch.setattr(sounds, "_unity", close_partway)
         sounds.find(CARDS.about("AT_041"), closed)
 
+    assert not (program_files / "index").exists()
     assert find("AT_041") == ["Play", "Attack"]
 
 

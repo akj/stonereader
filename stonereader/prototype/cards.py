@@ -31,10 +31,12 @@ _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
 _TEXTS = {"id", "name", "type", "set", "text", "flavor", "rarity"}
 _TEXTS |= {"cardClass", "spellSchool"}
 _NUMBERS = {"dbfId", "cost", "attack", "health", "durability", "techLevel"}
+_NUMBERS |= {"battlegroundsNormalDbfId"}
 _LISTS = {"classes", "races"}
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
+_BARTENDER = "TB_BaconShopBob"
 
 
 class Cards:
@@ -70,22 +72,24 @@ class Cards:
         found = []
         for card_id in filter(None, card_ids):
             card = self._cards.get(card_id, {})
-            # Most reprints and every golden minion sound like the one they copy.
+            # Most reprints and every golden minion sound like the one they copy. Only
+            # a golden one says which that is.
+            copied = self.id(card.get("battlegroundsNormalDbfId", 0))
             alike = self._printed.get((card.get("name"), card.get("type")), [])
-            ids = tuple(dict.fromkeys([card_id, *alike]))
-            found.append(Card(self.name(card_id), ids))
+            ids = dict.fromkeys(filter(None, [card_id, copied, *alike]))
+            found.append(Card(self.name(card_id), tuple(ids), self._cards.keys()))
         return tuple(dict.fromkeys(found))
 
     def _find_printed(self) -> dict[tuple[str | None, str | None], list[str]]:
         """Return every id each card has, by its name and type.
 
         Those you can collect are first. The rest can be a token or a boss that
-        only shares its name.
+        only shares its name. A hero who tends the bar only talks about the tavern.
         """
         printed: dict[tuple[str | None, str | None], list[str]] = {}
         cards = self._cards.items()
         for card_id, card in sorted(cards, key=lambda c: not c[1].get("collectible")):
-            if "name" in card:
+            if "name" in card and not card_id.startswith(_BARTENDER):
                 key = card["name"], card.get("type")
                 printed.setdefault(key, []).append(card_id)
         return printed

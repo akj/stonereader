@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class Card:
-    """A card a row is about, and the ids it may have sounds under, best first."""
+    """A card a row is about, and the ids it may have sounds under, best first.
+
+    ``every_id`` has all the other cards' too. One card's id can be inside another's,
+    so it takes them all to tell whose a sound is.
+    """
 
     name: str
     ids: tuple[str, ...]
+    every_id: Collection[str] = field(default=(), repr=False, compare=False)
 
 
 @dataclass(frozen=True)

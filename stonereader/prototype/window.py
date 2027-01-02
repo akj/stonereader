@@ -28,7 +28,6 @@ from stonereader.prototype.games import GamePage
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.pages import Card, Page, Row, notice
 from stonereader.prototype.replays import KINDS, Replays
-from stonereader.prototype.wording import listed
 
 logger = logging.getLogger(__name__)
 
@@ -619,11 +618,16 @@ class PageFrame(wx.Frame):
 class _SoundsFrame(wx.Frame):
     """The sounds of a row's cards. Enter plays one, and closing this stops it."""
 
+    # Only one sound plays at a time, whichever of these windows it's from.
+    _last_asked = 0
+
     def __init__(self, parent: wx.Window, cards: tuple[Card, ...]) -> None:
-        title = f"{listed(card.name for card in cards)} sounds" if cards else "Sounds"
+        title = f"Sounds of {len(cards)} cards" if len(cards) > 1 else "Sounds"
+        if len(cards) == 1:
+            title = f"{cards[0].name} sounds"
         super().__init__(parent, title=title, size=wx.Size(600, 400))
         self._sounds: list[sounds.Sound] = []
-        self._asked = 0
+        self._asked: int | None = None
         self._closed = threading.Event()
         self._choices = _Choices(self, "&Sounds", "&Play", self._play)
         _add_menu(self, "&Go", ("&Close\tEsc", self.Close))
@@ -642,7 +646,10 @@ class _SoundsFrame(wx.Frame):
             found = [sounds.Sound(problem)]
         wx.CallAfter(self._show, found)
         if any(sound.clip for sound in found):
-            sounds.warm_up()
+            try:
+                sounds.warm_up()
+            except Exception:  # Playing one will fail too, and say so.
+                logger.exception("could not load what decodes sounds")
 
     def _say_finding(self) -> None:
         if self and not self._sounds:
@@ -656,7 +663,8 @@ class _SoundsFrame(wx.Frame):
     def _play(self) -> None:
         row = max(0, self._choices.list.GetSelection())  # None yet means the first.
         if row < len(self._sounds) and self._sounds[row].clip:
-            self._asked += 1
+            sounds.stop()  # Even if the next one takes a while, or fails.
+            self._asked = _SoundsFrame._last_asked = _SoundsFrame._last_asked + 1
             args = self._asked, self._sounds[row]
             threading.Thread(target=self._decode, args=args, daemon=True).start()
 
@@ -670,14 +678,14 @@ class _SoundsFrame(wx.Frame):
             wx.CallAfter(self._hear, asked, wav)
 
     def _hear(self, asked: int, wav: bytes) -> None:
-        if self and asked == self._asked:  # You may have gone on to another.
+        if self and asked == self._last_asked:  # You may have gone on to another.
             try:
                 sounds.play(wav)
             except OSError as exc:
                 self._say_silent(asked, exc)
 
     def _say_silent(self, asked: int, why: Exception) -> None:
-        if self and asked == self._asked:
+        if self and asked == self._last_asked:
             text = f"StoneReader couldn't play this sound: {why}"
             wx.MessageBox(text, _TITLE, parent=self)
 
@@ -685,7 +693,8 @@ class _SoundsFrame(wx.Frame):
         # A window goes without being closed when the one it's from does.
         event.Skip()
         self._closed.set()
-        sounds.stop()
+        if self._asked == self._last_asked:
+            sounds.stop()
 
 
 def _open(frame: wx.Frame, back: wx.Notebook | wx.Panel) -> None:
