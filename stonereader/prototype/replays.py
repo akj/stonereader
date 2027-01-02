@@ -7,6 +7,7 @@ the game's own log in it. Games the old app saved are kept the same way.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -19,6 +20,7 @@ from dataclasses import replace
 from datetime import datetime
 from itertools import chain
 from pathlib import Path
+from threading import get_ident
 from typing import Any
 from xml.etree import ElementTree
 
@@ -27,7 +29,7 @@ from hslog.packets import Block, TagChange
 from hsreplay.document import HSReplayDocument
 
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.files import old_app
+from stonereader.prototype.files import old_app, write
 from stonereader.prototype.games import GamePage, read_game
 from stonereader.prototype.logs import GameLog, lone_game
 from stonereader.prototype.pages import Page, notice
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = ("*.hsreplay", "*.xml", "*.hdtreplay")
 _LOG = "output_log.txt"
+_OLD_GAMES = "SELECT file_path FROM replays"
 _COPY = re.compile(r"[0-9a-f]{32}")
 
 
@@ -88,13 +91,12 @@ class Replays:
         file.unlink()
 
     def _bring_over(self) -> None:
-        """Copy the games the old app saved, once. Then you can remove them too."""
+        """Copy each game the old app saved, once. Then you can remove them too."""
         self._folder.mkdir(parents=True, exist_ok=True)
-        done = self._folder / "old games are here"
-        if done.exists():
-            return
-        is_done = True
-        for (saved,) in old_app(self._home, "SELECT file_path FROM replays"):
+        list_of_done = self._folder / "old games.json"
+        done = json.loads(list_of_done.read_bytes()) if list_of_done.exists() else []
+        found = [saved for (saved,) in old_app(self._home, _OLD_GAMES)]
+        for saved in [saved for saved in found if saved not in done]:
             path = Path(saved)
             try:
                 _copy(path, self._folder / _name(path))
@@ -102,9 +104,8 @@ class Replays:
                 logger.warning("the old app's %s is gone", path)
             except OSError:  # Another program may have it open, so try next time.
                 logger.exception("could not bring over %s", path)
-                is_done = False
-        if is_done:
-            done.touch()
+                continue
+            write(list_of_done, json.dumps(done := [*done, saved]).encode())
 
 
 def _name(path: Path) -> str:
@@ -117,7 +118,8 @@ def _copy(path: Path, copy: Path) -> None:
 
     Nothing else comes along, such as being read-only.
     """
-    partial = copy.with_name(f"{copy.name}.partial")
+    # The same file can be opened while the old app's games come over.
+    partial = copy.with_name(f"{copy.name}.{get_ident()}.partial")
     shutil.copyfile(path, partial)
     os.utime(partial, ns=(time.time_ns(), path.stat().st_mtime_ns))
     partial.replace(copy)

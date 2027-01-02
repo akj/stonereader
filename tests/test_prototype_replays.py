@@ -163,17 +163,24 @@ def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) ->
 def test_an_old_game_another_program_has_open_comes_along_later(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _old_app(tmp_path, hsreplay(tmp_path / "saved.hsreplay", WIN))
+    busy = hsreplay(tmp_path / "busy.hsreplay", WIN)
+    _old_app(tmp_path, busy, hsreplay(tmp_path / "free.hsreplay", REWIND))
+    copy = replays._copy
+
+    def refuse(path: Path, to: Path) -> None:
+        if path == busy:
+            raise PermissionError
+        copy(path, to)
 
     with monkeypatch.context() as patched:
-        patched.setattr(replays, "_copy", _refused)
-        assert kept(tmp_path) == []
+        patched.setattr(replays, "_copy", refuse)
+        [free] = Replays(tmp_path).load(CARDS)
+    assert isinstance(free, GamePage)
+    assert free.file
+    Replays(tmp_path).remove(free.file)
 
+    # The one you removed doesn't come along again.
     assert kept(tmp_path) == [TITLE]
-
-
-def _refused(*_paths: Path) -> None:
-    raise PermissionError
 
 
 def test_a_damaged_old_database_says_so_and_files_still_open(tmp_path: Path) -> None:
@@ -185,17 +192,6 @@ def test_a_damaged_old_database_says_so_and_files_still_open(tmp_path: Path) -> 
     [problem, game] = kept(tmp_path)
     assert problem.startswith("StoneReader could not bring over your old games: ")
     assert game == TITLE
-
-
-def test_a_damaged_copy_is_mended_by_opening_the_file_again(tmp_path: Path) -> None:
-    file = hdtreplay(tmp_path / "file", WIN)
-    copy = Replays(tmp_path).open(file, CARDS).file
-    assert copy
-    copy.write_bytes(b"damaged")
-
-    Replays(tmp_path).open(file, CARDS)
-
-    assert kept(tmp_path) == [TITLE]
 
 
 def _old_app(home: Path, *saved: Path) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -273,13 +274,28 @@ __main__.main()
 """
 
 
-def _open_replays(_session: Path, app: App) -> None:
+def _open_replays(session: Path, app: App) -> None:
     app.wait_for("Won against Death Knight")
     for played in ("January 3, 9:26 PM", "January 1, 9:26 PM"):
         app.press(ord("O"), CTRL)
         app.wait_for("Druid against Rogue. Opponent went")
         app.press(ESCAPE)
         app.wait_for(f"{FROM_A_FILE}{played}")
+    # A copy that was damaged since is mended by opening its file again, and takes
+    # the place of the one that couldn't be read.
+    whole = (session.parents[2] / "newer.hdtreplay").read_bytes()
+    name = hashlib.sha256(whole).hexdigest()[:32]
+    copy = session.parents[2] / "home" / ".stonereader" / "files" / name
+    copy.write_bytes(b"damaged")
+    app.press(F5)
+    app.wait_for("Won against Death Knight")
+    _wait_until(lambda: app.rows() == 3)
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    app.press(ESCAPE)
+    app.wait_for(f"{FROM_A_FILE}January 3, 9:26 PM")
+    assert app.rows() == 3
+    assert copy.read_bytes() == whole
     app.press(F5)
     app.wait_for("Won against Death Knight")
     # One goes in above this game and one below. You're still on this one when you
@@ -321,7 +337,8 @@ def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
             ended = zipfile.ZipInfo("output_log.txt", (2026, 1, day, 21, 50, 0))
             packed.writestr(ended, log)
 
-    run(tmp_path, _open_replays, ("-c", _WITH_FILES, *map(str, files)))
+    opened = [*files, files[0]]
+    run(tmp_path, _open_replays, ("-c", _WITH_FILES, *map(str, opened)))
 
     assert all(file.exists() for file in files)
     kept = (tmp_path / "home" / ".stonereader" / "files").iterdir()

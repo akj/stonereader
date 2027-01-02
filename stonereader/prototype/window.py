@@ -210,6 +210,9 @@ class _Pages(wx.Panel):
             self.is_waiting = False
             if page in self._pages:
                 continue
+            # A file has one row, which a damaged one may have had before.
+            for each in [each for each in self._pages if _has_same_file(each, page)]:
+                self.remove(each)
             at = bisect(self._pages, self._order(page), key=self._order)
             self._pages.insert(at, page)
             if len(self._pages) == 1:
@@ -495,7 +498,7 @@ class MainFrame(wx.Frame):
         if not self:
             return
         # You may have removed one while the rest were being read.
-        opened = [page for page in opened if page.file and page.file.exists()]
+        opened = [page for page in opened if not _is_removed(page)]
         self.games.add(*opened)
         if opened:
             self.games.go_to(opened[0])
@@ -531,7 +534,7 @@ class MainFrame(wx.Frame):
                 self.decks.say("No decks found. Hearthstone lists them as you log in")
 
     def _add(self, loading: int, game: Page) -> None:
-        if self and loading == self._loading:
+        if self and loading == self._loading and not _is_removed(game):
             self.games.add(game)
 
     def _finish(self, loading: int) -> None:
@@ -590,6 +593,18 @@ def _newest_first(page: Page) -> float:
     if not isinstance(page, GamePage):
         return -inf
     return -(page.started - datetime.min).total_seconds()
+
+
+def _has_same_file(one: Page, other: Page) -> bool:
+    files = [page.file for page in (one, other) if isinstance(page, GamePage)]
+    return len(files) == 2 and files[0] is not None and files[0] == files[1]
+
+
+def _is_removed(page: Page) -> bool:
+    """Return whether you've removed a game since its file was read."""
+    return (
+        isinstance(page, GamePage) and page.file is not None and not page.file.exists()
+    )
 
 
 def _choose_files(parent: wx.Window) -> list[Path]:
