@@ -489,9 +489,9 @@ class _Story:
             hero_attacks = moment.attack and subject.type == CardType.HERO
             acting = [] if hero_attacks else [subject]
             acting += [moment.option] if moment.option is not None else []
-            lines += self._cards([*acting, *map(self._entity, given)])
-            involved = self._cards(others)
-            involved = [line for line in involved if line not in lines]
+            shown = self._cards([*acting, *map(self._entity, given)])
+            lines += ["\n\n".join(shown)] if shown else []
+            involved = [card for card in self._cards(others) if card not in shown]
         for mine in _SIDES:
             player = table.players[mine]
             hand = table.in_zone(mine, Zone.HAND)
@@ -524,7 +524,7 @@ class _Story:
                 lines.append("You know of:")
             lines += [f"{n}. {name}" for n, name in enumerate(known, 1)]
         if involved:
-            lines += ["", "Other cards here:", *involved]
+            lines += ["", "Other cards here:", "\n\n".join(involved)]
         return "\n".join(lines)
 
     def _entity(self, fact: Fact) -> Entity:
@@ -533,7 +533,7 @@ class _Story:
     def _cards(self, entities: list[Entity]) -> list[str]:
         """Describe each different card once."""
         cards = {
-            entity.card_id: self.table.cards.describe(entity.card_id, entity.tags)
+            entity.card_id: self.table.cards.details(entity.card_id, entity.tags)
             for entity in entities
             if entity.card_id
         }

@@ -123,6 +123,12 @@ def _global_strings() -> dict[str, str]:
     return {key: row["TEXT"] for key, row in rows.items() if row.get("TEXT")}
 
 
+def race_name(race: str) -> str:
+    """Return a minion type as Hearthstone says it: MECHANICAL is "Mech"."""
+    fallback = race.replace("_", " ").title()
+    return _global_strings().get(f"GLOBAL_RACE_{race}", fallback)
+
+
 # Newer sets whose global string ID the hearthstone package does not map yet.
 _SET_NAME_KEYS = {
     "REVENDRETH": "GLOBAL_CARD_SET_REV",
@@ -144,10 +150,11 @@ _SET_NAME_KEYS = {
 }
 
 
-def set_name(card_set: str) -> str:
+def set_name(card_set: str, short: bool = False) -> str:
     """Return a card set's spoken name, or "" when the game data names none.
 
     CORE is "Core"; HERO_SKINS and the internal placeholder sets have no name.
+    A short name is the game's own too: "Badlands" for Showdown in the Badlands.
     """
     if card_set.startswith("PLACEHOLDER_") or card_set.endswith("_HIDDEN"):
         # Hidden Core reprints; the game data names their set "Core (Invalid)".
@@ -155,7 +162,10 @@ def set_name(card_set: str) -> str:
     key = _SET_NAME_KEYS.get(card_set)
     if key is None and card_set in CardSet.__members__:
         key = CardSet[card_set].name_global
-    name = _global_strings().get(key or "", "")
+    names = _global_strings()
+    name = names.get(key or "", "")
+    if short:
+        name = names.get(f"{key}_SHORT", name)
     # The game styles a few names in capitals ("TITANS"); screen readers would
     # treat them as shouting or acronyms.
     return capwords(name) if name.isupper() else name

@@ -171,7 +171,7 @@ def test_the_hand_tells_how_long_each_card_was_held(tmp_path: Path) -> None:
         "Created by Elise the Navigator, held since turn 4",
         "Drawn this turn",
     ]
-    assert page.rows[4].details.startswith("Scion of Insight, ")
+    assert page.rows[4].details.startswith("Scion of Insight\n2 mana\n")
     # Only the card itself counts, not the one that made it.
     assert [n for n, row in enumerate(page.rows) if row.cards] == [2]
     assert page.rows[2].cards == (Card("The Coin", ("GAME_005",)),)

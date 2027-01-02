@@ -127,7 +127,7 @@ def _page(deck: Deck, about: list[str], cards: Cards, results: list[Result]) -> 
         inside = [_row(entry, cards) for entry in same]
         size = count(sum(entry.copies for entry in same), "card")
         text = f"{'Unknown cost' if cost is None else f'{cost} mana'}, {size}"
-        details = "\n".join(row.details for row in inside)
+        details = "\n\n".join(row.details for row in inside)
         rows += [Row(text, details, heading=True), *inside]
     rows = rows or notice("This deck has no cards yet").rows
     if against := _against(results):
@@ -143,5 +143,6 @@ def _row(entry: _Entry, cards: Cards) -> Row:
     if entry.brings:
         text += f", with {listed(map(cards.name, entry.brings))}"
     shown = [entry.card_id, *entry.brings]
-    details = "\n".join(cards.describe(card_id, {}) for card_id in shown)
-    return Row(text, details, cards=cards.about(*shown))
+    details = [cards.details(entry.card_id, {}, entry.copies)]
+    details += [cards.details(card_id, {}) for card_id in entry.brings]
+    return Row(text, "\n\n".join(details), cards=cards.about(*shown))

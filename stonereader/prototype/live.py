@@ -145,7 +145,7 @@ def _held(game: LiveGame, card: Entity, card_id: str) -> tuple[str, str, str]:
     creator = table.entities.get(card.tag(GameTag.DISPLAYED_CREATOR))
     if how == "added" and creator is not None and creator.card_id:
         how = maker = f"created by {table.name(creator)}"
-        details = table.cards.describe(creator.card_id, creator.tags)
+        details = table.cards.details(creator.card_id, creator.tags)
     if arrival.turn:
         ago = table.game.tag(GameTag.TURN) - arrival.turn
         if ago < 2:
@@ -155,7 +155,7 @@ def _held(game: LiveGame, card: Entity, card_id: str) -> tuple[str, str, str]:
             how = f"{maker}, {since}" if maker else since
     if not card_id:
         return "", how, details
-    return table.cards.name(card_id), how, table.cards.describe(card_id, card.tags)
+    return table.cards.name(card_id), how, table.cards.details(card_id, card.tags)
 
 
 def _round(turn: int) -> int:

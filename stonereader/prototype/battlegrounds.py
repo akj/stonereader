@@ -316,7 +316,8 @@ class _Story:
         self.rows.insert(self.round_starts, Row(text, "\n".join(details), True))
         offers = self._tavern()
         text = f"Tavern offers {listed(map(table.name, offers))}"
-        lines = [f"{text}.", *self._cards(offers, on_offer=True).values()]
+        cards = self._cards(offers, on_offer=True)
+        lines = [f"{text}.", "\n\n".join(cards.values())]
         self.rows.append(Row(text, "\n".join(lines), cards=self._about(offers)))
 
     def _tavern(self) -> list[Entity]:
@@ -456,7 +457,8 @@ class _Story:
             text += f". You have {health}"
         for key, line in self._cards(touched).items():
             moment.cards.setdefault(key, line)
-        lines = [f"{text}.", *moment.cards.values(), *self._table()]
+        cards = ["\n\n".join(moment.cards.values())] if moment.cards else []
+        lines = [f"{text}.", *cards, *self._table()]
         about = moment.about if moment.is_play else self._about(touched)
         self.rows.append(Row(text, "\n".join(lines), cards=about))
 
@@ -513,7 +515,7 @@ class _Story:
         for title, about in (
             ("The fight:", fought),
             ("Left standing:", fight.standing),
-            ("Cards:", list(fight.cards.values())),
+            ("Cards:", ["\n\n".join(fight.cards.values())] if fight.cards else []),
         ):
             if about:
                 lines += ["", title, *about]
@@ -586,15 +588,13 @@ class _Story:
         for entity in entities:
             if not entity.card_id or entity.type == CardType.HERO:
                 continue
-            key, line = (
-                entity.card_id,
-                table.cards.describe(entity.card_id, entity.tags),
-            )
-            stats = f" {entity.tag(GameTag.ATK)}/{entity.tag(GameTag.HEALTH)},"
-            if on_offer and entity.type == CardType.MINION and stats not in line:
-                line += f" On offer as {table.describe(entity)}."
-                key = line
-            cards.setdefault(key, line)
+            key = entity.card_id
+            lines = table.cards.details(entity.card_id, entity.tags).split("\n")
+            stats = f"{entity.tag(GameTag.ATK)} {entity.tag(GameTag.HEALTH)}"
+            if on_offer and entity.type == CardType.MINION and stats not in lines:
+                key = f"On offer as {table.describe(entity)}"
+                lines.append(key)
+            cards.setdefault(key, "\n".join(lines))
         return cards
 
 
