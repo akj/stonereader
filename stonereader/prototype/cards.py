@@ -10,6 +10,7 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Mapping
+from itertools import chain
 from math import inf
 from pathlib import Path
 from typing import Any
@@ -26,13 +27,11 @@ CARDS_URL = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json"
 CACHE_PATH = Path.home() / ".stonereader" / "cards.json"
 _MAX_AGE_SECONDS = 24 * 60 * 60
 _SCRIPT_DATA = tuple(GameTag[f"TAG_SCRIPT_DATA_NUM_{n}"] for n in range(1, 7))
-# The facts about a card that are used here, and what each should be.
-_FACTS = {
-    **dict.fromkeys(("id", "name", "type", "set", "text", "flavor", "rarity"), str),
-    **dict.fromkeys(("cardClass", "spellSchool"), str),
-    **dict.fromkeys(("cost", "attack", "health", "durability", "techLevel"), int),
-    **dict.fromkeys(("classes", "races"), list),
-}
+# The facts about a card that are used here, by what each should be.
+_TEXTS = {"id", "name", "type", "set", "text", "flavor", "rarity"}
+_TEXTS |= {"cardClass", "spellSchool"}
+_NUMBERS = {"dbfId", "cost", "attack", "health", "durability", "techLevel"}
+_LISTS = {"classes", "races"}
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
@@ -260,10 +259,16 @@ def _cached(path: Path) -> list[dict[str, Any]]:
 
 
 def _is_card(card: Any) -> bool:
+    """Return whether every fact used here is what it should be."""
+    if not isinstance(card, dict) or "id" not in card:
+        return False
+    lists = [card[fact] for fact in _LISTS & card.keys()]
+    texts = [card[fact] for fact in _TEXTS & card.keys()]
+    numbers = [card[fact] for fact in _NUMBERS & card.keys()]
     return (
-        isinstance(card, dict)
-        and "id" in card
-        and all(isinstance(card[fact], _FACTS[fact]) for fact in _FACTS.keys() & card)
+        all(isinstance(each, list) for each in lists)
+        and all(isinstance(text, str) for text in chain(texts, *lists))
+        and all(isinstance(number, int) and number >= 0 for number in numbers)
     )
 
 

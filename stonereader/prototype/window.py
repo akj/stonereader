@@ -185,7 +185,8 @@ class _Search(wx.Panel):
     def __init__(self, parent: wx.Window) -> None:
         super().__init__(parent)
         self._cards: Cards | None = None
-        self._is_waiting = False
+        # What to look for once there are cards to look in.
+        self._waiting = "", "", ""
         words_label = wx.StaticText(
             self, label="&Look up cards by name or text, then Enter"
         )
@@ -215,9 +216,11 @@ class _Search(wx.Panel):
         if self._cards and not cards:
             return  # The old ones are better than none.
         self._cards = cards
-        if self._is_waiting:
+        if any(self._waiting):
             # You may have gone to another tab since, so leave the focus be.
-            self._look_up()
+            self._found.show(self._find(*self._waiting))
+        if cards:
+            self._waiting = "", "", ""
 
     def give_up(self) -> None:
         """Stop waiting for cards that couldn't be loaded."""
@@ -234,7 +237,8 @@ class _Search(wx.Panel):
 
     def _look_up(self) -> None:
         sought = self._sought()
-        self._is_waiting = any(sought) and not self._cards
+        if not self._cards:
+            self._waiting = sought
         self._found.show(self._find(*sought))
 
     def _sought(self) -> tuple[str, str, str]:

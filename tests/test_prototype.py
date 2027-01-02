@@ -432,19 +432,19 @@ def test_a_damaged_card_is_only_one_unknown_card(tmp_path: Path) -> None:
     damaged = [
         {**whole, "id": "B", "text": None, "collectible": True},
         {**whole, "id": "C", "cost": "4", "collectible": True},
-        {"name": "D"},
-        "D",
+        {**whole, "id": "D", "cost": -12, "collectible": True},
+        {**whole, "id": "E", "races": [None], "collectible": True},
+        {**whole, "id": "F", "classes": [{}], "collectible": True},
+        {**whole, "id": "G", "dbfId": []},
+        {"name": "H"},
+        "H",
     ]
     path.write_text(json.dumps([whole, *damaged]), encoding="utf-8")
 
     cards = load_cards(path)
 
-    assert [cards.name(card_id) for card_id in "ABCD"] == [
-        "Fireball",
-        "unknown card",
-        "unknown card",
-        "unknown card",
-    ]
+    assert cards.name("A") == "Fireball"
+    assert {cards.name(card_id) for card_id in "BCDEFGH"} == {"unknown card"}
 
 
 def test_page_keys_move_by_turn_and_details_follow() -> None:
