@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import shutil
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -18,12 +19,44 @@ from tests.hidden_desktop import CTRL, DOWN, ENTER, ESCAPE, F5, TAB, App, drive
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 
 
-def run(tmp_path: Path, script: Callable[[Path, App], None]) -> None:
+# The app as if Hearthstone were in front, which only your own desktop can have. What
+# it asks Windows to bring forward is written down. A hotkey is taken from every
+# desktop, so this only pretends to take yours.
+_IN_GAME = """
+import sys
+from stonereader.prototype import __main__, keys, window
+
+real = keys._user32
+
+class Windows:
+    def __getattr__(self, name):
+        return getattr(real, name)
+    def RegisterHotKey(self, *_how):
+        return True
+    def GetForegroundWindow(self):
+        return 777
+    def SetForegroundWindow(self, window):
+        print("front", window, file=open(sys.argv[1], "a"))
+        return True
+
+keys._user32 = window._user32 = Windows()
+__main__.in_hearthstone = lambda: True
+__main__.speaker = lambda: print
+__main__.main()
+"""
+
+
+def run(
+    tmp_path: Path,
+    script: Callable[[Path, App], None],
+    args: tuple[str, ...] = ("-m", "stonereader.prototype"),
+    until: bytes | None = None,
+) -> None:
     """Start the app with one game played, and one deck to play it with."""
     session = tmp_path / "Hearthstone" / "Logs" / "Hearthstone_2026_01_02_21_00_00"
     session.mkdir(parents=True)
     log = gzip.decompress((FIXTURES / "ranked_win.log.gz").read_bytes())
-    (session / "Power.log").write_bytes(log)
+    (session / "Power.log").write_bytes(log[: log.index(until)] if until else log)
     cards = json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8"))
     numbers = {}
     for number, card in enumerate(cards, 1):
@@ -42,7 +75,7 @@ def run(tmp_path: Path, script: Callable[[Path, App], None]) -> None:
     (home / ".stonereader").mkdir(parents=True)
     (home / ".stonereader" / "cards.json").write_text(json.dumps(cards))
     env = os.environ | {"USERPROFILE": str(home), "PROGRAMFILES(X86)": str(tmp_path)}
-    drive(["-m", "stonereader.prototype"], env, partial(script, session))
+    drive([*args], env, partial(script, session))
 
 
 def _look_back(session: Path, app: App) -> None:
@@ -81,3 +114,38 @@ def _visit_each_tab(_session: Path, app: App) -> None:
 
 def test_each_tab_goes_straight_to_what_it_is_for(tmp_path: Path) -> None:
     run(tmp_path, _visit_each_tab)
+
+
+def _look_at_their_hand(session: Path, app: App) -> None:
+    app.wait_for("Unfinished against Death Knight")
+    app.hotkey(2)
+    app.wait_for("9 cards in hand, 30 in deck")
+    app.press(DOWN)
+    app.wait_for("2 cards held since the mulligan")
+    # Pressed again later, it replaces the list from before.
+    app.hotkey(2)
+    app.wait_for("9 cards in hand, 30 in deck")
+    app.press(ESCAPE)
+    # The test ends by closing every window, which mustn't count as Escape.
+    asked = session.parents[2] / "asked.txt"
+    until = time.monotonic() + 15
+    while "front 777" not in asked.read_text():
+        assert time.monotonic() < until
+        time.sleep(0.05)
+
+
+def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) -> None:
+    asked = tmp_path / "asked.txt"
+    asked.touch()
+
+    run(
+        tmp_path,
+        _look_at_their_hand,
+        ("-c", _IN_GAME, str(asked)),
+        until=b"BLOCK_START BlockType=PLAY Entity=[entityName=Terror Run",
+    )
+
+    first, second, back = asked.read_text().split("\n")[:3]
+    assert first.startswith("front ")
+    assert second.startswith("front ")
+    assert back == "front 777"

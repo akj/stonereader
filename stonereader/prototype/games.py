@@ -31,8 +31,8 @@ _MODES: dict[int, str] = {
     GameType.GT_CASUAL: "Casual",
     GameType.GT_TAVERNBRAWL: "Tavern Brawl",
 }
-_BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
-_DUOS = {mode for mode in _BATTLEGROUNDS if "DUO" in mode.name}
+BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
+_DUOS = {mode for mode in BATTLEGROUNDS if "DUO" in mode.name}
 _RESULTS: dict[int, str] = {
     PlayState.WON: "Won",
     PlayState.LOST: "Lost",
@@ -90,8 +90,8 @@ def read_game(log: GameLog, cards: Cards) -> Page:
         return notice(text, f"Battlegrounds Duos, {when}")
     if not log.trees:
         raise ValueError("its log can't be read")
-    table = Table(cards, _me(log))
-    if log.game_type in _BATTLEGROUNDS:
+    table = Table(cards, me(log))
+    if log.game_type in BATTLEGROUNDS:
         rows = battlegrounds.tell(log.trees, table)
         parts = [
             rows[-1].text,
@@ -120,7 +120,7 @@ def read_game(log: GameLog, cards: Cards) -> Page:
     return Page(", ".join(parts), rows)
 
 
-def _me(log: GameLog) -> int:
+def me(log: GameLog) -> int:
     """Return the player whose cards the log can see."""
     for tree in log.trees:
         # A reconnect starts by listing every card, with only your hand face up.

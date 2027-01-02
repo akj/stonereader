@@ -18,7 +18,8 @@ import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
-from itertools import chain, groupby
+from itertools import chain, groupby, takewhile
+from os import SEEK_END
 from pathlib import Path
 from time import time_ns
 from typing import Any
@@ -31,10 +32,9 @@ from stonereader.prototype.files import write
 logger = logging.getLogger(__name__)
 
 _SESSION = "Hearthstone_%Y_%m_%d_%H_%M_%S"
-_GAME_STARTS = re.compile(
-    rb"^D (\S+) GameState\.DebugPrintPower\(\) - +CREATE_GAME", re.MULTILINE
-)
-_SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
+_GAME_STARTS = re.compile(rb"D (\S+) GameState\.DebugPrintPower\(\) - +CREATE_GAME")
+# With what follows it, so that one cut short is no seed at all.
+_SEED = re.compile(rb"tag=GAME_SEED value=(\d+)\s")
 # A deck is listed when you log in, edit it or queue with it.
 _DECK = re.compile(
     r"^I (\S+) (Finding Game With Deck:\s*^I \S+ )?### (.+?)\s*"
@@ -42,6 +42,7 @@ _DECK = re.compile(
     re.MULTILINE,
 )
 _DAMAGED = (gzip.BadGzipFile, EOFError, zlib.error)
+_PIECE = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -131,13 +132,28 @@ def save(log: Path, copy: Path) -> None:
     write(copy, gzip.compress(now, compresslevel=6))
 
 
-def games(saved_dir: Path) -> Iterator[GameLog]:
-    """Yield every saved game, newest first."""
-    stretches = chain.from_iterable(map(_stretches, sessions(saved_dir)))
+def games(folder: Path) -> Iterator[GameLog]:
+    """Yield every game in Hearthstone's sessions or the saved ones, newest first."""
+    stretches = chain.from_iterable(map(_stretches, sessions(folder)))
     # A reconnect starts the same game again, which its seed gives away. If
     # Hearthstone had to restart, it does so in the next session.
     for _, again in groupby(stretches, key=lambda stretch: stretch.seed):
         yield _read([*again][::-1])
+
+
+def current(logs_dir: Path) -> GameLog | None:
+    """Return the last game in the newest session, over or not."""
+    found = sessions(logs_dir)
+    newest = chain.from_iterable(_stretches(each, whole=False) for each in found[:1])
+    older = chain.from_iterable(_stretches(each, whole=False) for each in found[1:])
+    last = next(newest, None)
+    if last is None:
+        return None
+    if last.deck is not None:
+        return _read([last])  # It was queued just before, so it's all here.
+    # It may have begun in the session before, if Hearthstone had to restart.
+    before = takewhile(lambda each: each.seed == last.seed, chain(newest, older))
+    return _read([last, *before][::-1])
 
 
 def decks(saved_dir: Path) -> list[tuple[Deck, datetime | None]]:
@@ -165,11 +181,17 @@ def decks(saved_dir: Path) -> list[tuple[Deck, datetime | None]]:
     ]
 
 
-def _stretches(session: Path) -> Iterator[_Stretch]:
-    """Yield a session's games and reconnects, newest first."""
+def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
+    """Yield a session's games and reconnects, newest first.
+
+    Unless you want the whole session, this stops a game or more before the last.
+    """
     began = datetime.strptime(session.name, _SESSION)
     try:
-        log = _unpack(session / "Power.log.gz")
+        if whole:
+            log = _contents(session, "Power.log")
+        else:
+            log = _end(session / "Power.log", began)
     except FileNotFoundError:  # You logged in without playing a game.
         return
     except (OSError, *_DAMAGED):
@@ -177,7 +199,7 @@ def _stretches(session: Path) -> Iterator[_Stretch]:
         logger.exception("could not read %s", session)
         yield _Stretch(began, session.name.encode(), deck=None, log=b"")
         return
-    found = list(_GAME_STARTS.finditer(log))
+    found = list(_starts(log))
     times = _dated(began, [match[1].decode("utf-8", "replace") for match in found])
     queued = [listed for listed in _listed(session) if listed.queued]
     end = len(log)
@@ -186,11 +208,25 @@ def _stretches(session: Path) -> Iterator[_Stretch]:
         # A game's deck was queued since the one before it began.
         previous = times[number - 1] if number else began
         decks = [each.deck for each in queued if previous <= each.at <= at]
-        match = _SEED.search(log, start, min(end, start + 4096))
-        seed = match[1] if match else f"{session.name} {number}".encode()
+        seed = _seed(log, start, end) or f"{session.name} {number}".encode()
         deck = decks[-1] if decks else None
         yield _Stretch(at, seed, deck, log[start:end])
         end = start
+
+
+def _starts(log: bytes) -> Iterator[re.Match[bytes]]:
+    """Find where games start, in a moment even in a log of 100 MB."""
+    at = log.find(b"CREATE_GAME")
+    while at >= 0:
+        if match := _GAME_STARTS.match(log, log.rfind(b"\n", 0, at) + 1):
+            yield match
+        at = log.find(b"CREATE_GAME", at + 1)
+
+
+def _seed(log: bytes, start: int, end: int) -> bytes | None:
+    """Return what tells the game that starts here from every other."""
+    match = _SEED.search(log, start, min(end, start + 4096))
+    return match[1] if match else None
 
 
 def _read(stretches: list[_Stretch]) -> GameLog:
@@ -198,8 +234,9 @@ def _read(stretches: list[_Stretch]) -> GameLog:
     parser = LogParser()
     for stretch in stretches:
         for line in stretch.log.decode("utf-8", "replace").splitlines():
-            # The options offered to the player aren't part of the story.
-            if "Option" not in line[:60]:
+            # The options offered aren't part of the story, and Hearthstone's own log
+            # repeats each packet, which would only take twice as long to read.
+            if "GameState." in line[:40] and "Option" not in line[:60]:
                 _read_line(parser, line)
     try:
         parser.flush()
@@ -232,7 +269,7 @@ def _listed(session: Path) -> list[_Listed]:
     """Return every deck a session listed, in order, repeats included."""
     try:
         began = datetime.strptime(session.name, _SESSION)
-        text = _unpack(session / "Decks.log.gz").decode("utf-8", "replace")
+        text = _contents(session, "Decks.log").decode("utf-8", "replace")
     except (ValueError, OSError, *_DAMAGED):
         return []
     found = list(_DECK.finditer(text))
@@ -258,6 +295,36 @@ def _dated(began: datetime, stamps: list[str]) -> list[datetime]:
             pass
         dated.append(last)
     return dated
+
+
+def _contents(session: Path, name: str) -> bytes:
+    """Read a log, whether it's Hearthstone's own or a saved copy."""
+    try:
+        return (session / name).read_bytes()
+    except FileNotFoundError:
+        return _unpack(session / f"{name}.gz")
+
+
+def _end(path: Path, began: datetime) -> bytes:
+    """Read a log's last game and the one before it, and maybe some of an older one.
+
+    An evening can fill 600 MB, which takes half a second to read.
+    """
+    with path.open("rb") as log:
+        # Its times have no date. Past a day, only the whole log tells which it is.
+        is_dated = datetime.now() - began < timedelta(days=1)
+        at = log.seek(0, SEEK_END) if is_dated else 0
+        seeds: set[bytes] = set()
+        while at and len(seeds) < 2:
+            at = log.seek(max(0, at - _PIECE))
+            # A start split between two pieces is missed, so this reads on past it.
+            piece = log.read(_PIECE)
+            found = (
+                _seed(piece, start.start(), len(piece)) for start in _starts(piece)
+            )
+            seeds.update(filter(None, found))
+        log.seek(at)
+        return log.read()
 
 
 def _unpack(path: Path) -> bytes:

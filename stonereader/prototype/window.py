@@ -19,6 +19,7 @@ from stonereader.prototype.pages import Page, Row, notice
 
 logger = logging.getLogger(__name__)
 
+_user32 = ctypes.WinDLL("user32")
 _TITLE = "StoneReader"
 _MARGIN = 8
 _SW_RESTORE = 9
@@ -160,16 +161,7 @@ class _Pages(wx.Panel):
     def open_selected(self) -> None:
         row = self.list.GetSelection()
         if 0 <= row < len(self._pages):
-            page = PageFrame(self, self._pages[row], self._rows_label)
-            page.Bind(wx.EVT_CLOSE, self._on_page_closed)
-            page.Show()
-
-    def _on_page_closed(self, event: wx.CloseEvent) -> None:
-        # Windows gives focus back to the main window, but not to anything in it.
-        # Another tab may be showing by now.
-        event.Skip()
-        tabs = self._tabs
-        wx.CallAfter(lambda: tabs and tabs.GetCurrentPage().SetFocus())
+            _open(self._pages[row], self._rows_label, self._tabs)
 
 
 class _Search(wx.Panel):
@@ -228,9 +220,12 @@ class MainFrame(wx.Frame):
 
     def __init__(self, load: Callable[[], Library]) -> None:
         super().__init__(None, title=_TITLE, size=wx.Size(900, 600))
+        # What the last load found, for the keys that work during a game.
+        self.library: Library | None = None
         self._load = load
         self._loading = 0
         self._one_load = threading.Lock()
+        self._over_game: PageFrame | None = None
         self._tabs = wx.Notebook(self)
         self.games = _Pages(self._tabs, "&Games", "&Plays")
         self.decks = _Pages(self._tabs, "&Decks", "&Cards")
@@ -248,6 +243,33 @@ class MainFrame(wx.Frame):
         self.games.open_button.SetDefault()
         self.games.list.SetFocus()
         self.refresh()
+
+    def add_help(self, title: str, page: Callable[[], Page]) -> None:
+        """Offer a page in the Help menu, made fresh each time it's opened."""
+
+        def show() -> None:
+            _open(page(), "&Keys", self._tabs)
+
+        _add_menu(self, "&Help", (title, show))
+
+    def show_over_game(self, page: Page) -> bool:
+        """Open a page in front of the game, which closing it goes back to.
+
+        Return whether Windows let it come to the front.
+        """
+        game = _user32.GetForegroundWindow()
+        if self._over_game:
+            self._over_game.Destroy()  # It's from earlier in the game.
+        frame = self._over_game = PageFrame(self, page, "&Cards")
+
+        def on_close(event: wx.CloseEvent) -> None:
+            event.Skip()
+            if frame.IsActive():
+                _go_to(game)
+
+        frame.Bind(wx.EVT_CLOSE, on_close)
+        frame.Show()
+        return _go_to(frame.GetHandle())
 
     def refresh(self) -> None:
         """Read everything again in the background, listing games as they come."""
@@ -283,6 +305,7 @@ class MainFrame(wx.Frame):
     def _show(self, loading: int, library: Library) -> None:
         # What was read before a refresh can still be on its way here.
         if self and loading == self._loading:
+            self.library = library
             self.cards.use(library.cards)
             if library.decks:
                 self.decks.add(*library.decks)
@@ -322,14 +345,31 @@ class PageFrame(wx.Frame):
         self.rows.list.SetFocus()
 
 
+def _open(page: Page, label: str, tabs: wx.Notebook) -> None:
+    """Open a page in its own window, and go back to the tabs when it closes."""
+
+    def on_close(event: wx.CloseEvent) -> None:
+        # Windows gives focus back to the main window, but not to anything in it.
+        # Another tab may be showing by now.
+        event.Skip()
+        wx.CallAfter(lambda: tabs and tabs.GetCurrentPage().SetFocus())
+
+    frame = PageFrame(tabs, page, label)
+    frame.Bind(wx.EVT_CLOSE, on_close)
+    frame.Show()
+
+
 def show_running() -> None:
     """Go to the StoneReader that's already open, or say that there is one."""
-    user32 = ctypes.windll.user32
-    window = user32.FindWindowW(None, _TITLE)
-    if user32.IsIconic(window):
-        user32.ShowWindow(window, _SW_RESTORE)
-    if not user32.SetForegroundWindow(window):  # Windows can refuse.
+    if not _go_to(_user32.FindWindowW(None, _TITLE)):
         wx.MessageBox("StoneReader is already open.", _TITLE)
+
+
+def _go_to(window: int) -> bool:
+    """Bring a window to the front, unless Windows refuses."""
+    if _user32.IsIconic(window):
+        _user32.ShowWindow(window, _SW_RESTORE)
+    return bool(_user32.SetForegroundWindow(window))
 
 
 def _add_menu(
@@ -339,6 +379,6 @@ def _add_menu(
     for label, action in items:
         item = menu.Append(wx.ID_ANY, label)
         frame.Bind(wx.EVT_MENU, lambda _event, act=action: act(), item)
-    bar = wx.MenuBar()
-    bar.Append(menu, title)
-    frame.SetMenuBar(bar)
+    if frame.GetMenuBar() is None:
+        frame.SetMenuBar(wx.MenuBar())
+    frame.GetMenuBar().Append(menu, title)
