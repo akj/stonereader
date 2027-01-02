@@ -125,17 +125,29 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "only the start of Battlegrounds": lambda path: hdtreplay(
         path, BATTLEGROUNDS[: BATTLEGROUNDS.index("BlockType=PLAY")]
     ),
-    "a missing player": lambda path: hdtreplay(
-        path, WIN.replace("Player EntityID=2 ", "", 1)
-    ),
-    "the same player twice": lambda path: _changed(
+    "a player with the other's number": lambda path: _changed(
         hsreplay(path, WIN), 'playerID="2"', 'playerID="1"'
+    ),
+    "a player with the other's place": lambda path: _changed(
+        hsreplay(path, WIN), '<Player id="3"', '<Player id="2"'
     ),
     "two games": lambda path: hdtreplay(path, TWO),
     "two games without seeds": lambda path: hdtreplay(
         path, TWO.replace("tag=GAME_SEED", "tag=TURN")
     ),
 }
+
+
+def test_a_copy_changed_since_is_unreadable_and_not_another_game(
+    tmp_path: Path,
+) -> None:
+    copy = Replays(tmp_path).open(hsreplay(tmp_path / "file", WIN), CARDS).file
+    assert copy
+    # Whoever won, lost, in a file that still reads like any other.
+    _changed(copy, r'tag="17" value="4"', 'tag="17" value="5"')
+    os.utime(copy, (0, 40_000_000_000))
+
+    assert kept(tmp_path) == ["From a file, Unreadable game"]
 
 
 def test_the_same_undated_game_from_two_days_is_one_game(tmp_path: Path) -> None:

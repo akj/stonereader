@@ -61,6 +61,8 @@ class Replays:
         kept = [each for each in self._folder.iterdir() if _COPY.fullmatch(each.name)]
         for path in kept:
             try:
+                if _name(path) != path.name:
+                    raise ValueError("it was damaged since it was copied")
                 yield _page(path, cards)
             except FileNotFoundError:  # You've removed it since.
                 continue
@@ -141,8 +143,10 @@ def _keep(snapshot: Path, copy: Path) -> None:
 
 
 def _written(path: Path) -> datetime:
-    # Windows knows no time before 1970.
-    return datetime.fromtimestamp(max(path.stat().st_mtime, 86_400))
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:  # Windows knows no time before 1970, or after 3000.
+        return datetime.min
 
 
 def _page(path: Path, cards: Cards) -> GamePage:
@@ -151,14 +155,24 @@ def _page(path: Path, cards: Cards) -> GamePage:
     seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
-    for tree in log.trees:
-        if len({player.player_id for player in tree.packets[0].players}) != 2:
-            raise ValueError("these aren't two players")
+    if not all(_has_two_players(tree.packets[0].players) for tree in log.trees):
+        raise ValueError("these aren't two players")
     # A file that's cut short can still start like a game.
     if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
         raise ValueError("nothing happens in this game")
     page = read_game(log, cards)
     return replace(page, title=f"From a file, {page.title}", file=path)
+
+
+def _has_two_players(players: list[Any]) -> bool:
+    """Return whether these are two, each with a number that its own tags agree with."""
+    numbers = {
+        player.player_id
+        for player in players
+        if dict(player.tags).get(GameTag.CONTROLLER) == player.player_id
+    }
+    places = {player.entity for player in players}
+    return len(players) == len(numbers) == len(places) == 2
 
 
 def _is_news(packet: Any) -> bool:

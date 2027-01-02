@@ -23,7 +23,6 @@ from tests.hidden_desktop import (
     DOWN,
     ENTER,
     ESCAPE,
-    LEFT,
     F5,
     SHIFT,
     TAB,
@@ -32,6 +31,30 @@ from tests.hidden_desktop import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
+
+
+# Windows plays a sound with its own message box, and a hidden desktop may not stop it.
+# These have the same buttons, and give the focus back before they return as it does.
+_QUIETLY = """
+import wx
+
+def ask(text, title, style=wx.OK, parent=None):
+    before = wx.Window.FindFocus()
+    box = wx.GenericMessageDialog(parent, text, title, style)
+    answer = box.ShowModal()
+    box.Destroy()
+    if before:
+        before.SetFocus()
+    return wx.YES if answer == wx.ID_YES else wx.NO
+
+wx.MessageBox = ask
+"""
+
+_AS_USUAL = """
+import runpy
+
+runpy.run_module("stonereader.prototype", run_name="__main__")
+"""
 
 
 # The app as if Hearthstone were in front, which only your own desktop can have. What
@@ -77,7 +100,7 @@ __main__.main()
 def run(
     tmp_path: Path,
     script: Callable[[Path, App], None],
-    args: tuple[str, ...] = ("-m", "stonereader.prototype"),
+    args: tuple[str, ...] = ("-c", _AS_USUAL),
     until: bytes | None = None,
 ) -> None:
     """Start the app with one game played, and one deck to play it with."""
@@ -104,7 +127,8 @@ def run(
     (home / ".stonereader").mkdir(parents=True)
     (home / ".stonereader" / "cards.json").write_text(json.dumps(cards))
     env = os.environ | {"USERPROFILE": str(home), "PROGRAMFILES(X86)": str(tmp_path)}
-    drive([*args], env, partial(script, session))
+    run_code, code, *others = args
+    drive([run_code, _QUIETLY + code, *others], env, partial(script, session))
 
 
 def _wait_until(done: Callable[[], bool]) -> None:
@@ -242,9 +266,7 @@ def _copy_and_paste_decks(session: Path, app: App) -> None:
     _wait_until(lambda: clipboard.read_text() == f"### Shared\n{shared}")
     app.press(DELETE)
     app.wait_for("&No")
-    app.press(LEFT)
-    app.wait_for("&Yes")
-    app.press(ENTER)
+    app.press_alt("y")
     app.wait_for("Odyn, Wild Warrior")
     app.press(ord("C"), CTRL)
     _wait_until(lambda: clipboard.read_text() == f"### Odyn\n{odyn}")
@@ -281,6 +303,12 @@ def _open_replays(session: Path, app: App) -> None:
         app.wait_for("Druid against Rogue. Opponent went")
         app.press(ESCAPE)
         app.wait_for(f"{FROM_A_FILE}{played}")
+    # Opening one that's there already goes straight to its row.
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    assert not any("January 3" in heard for heard in app.heard)
+    app.press(ESCAPE)
+    app.wait_for(f"{FROM_A_FILE}January 1, 9:26 PM")
     # A copy that was damaged since is mended by opening its file again, and takes
     # the place of the one that couldn't be read.
     whole = (session.parents[2] / "newer.hdtreplay").read_bytes()
@@ -316,9 +344,7 @@ def _open_replays(session: Path, app: App) -> None:
     app.wait_for(f"{FROM_A_FILE}January 1, 9:26 PM")
     app.press(DELETE)
     app.wait_for("&No")
-    app.press(LEFT)
-    app.wait_for("&Yes")
-    app.press(ENTER)
+    app.press_alt("y")
     app.wait_for("Won against Death Knight")
     app.press(UP)
     app.wait_for(f"{FROM_A_FILE}January 3, 9:26 PM")
@@ -337,7 +363,7 @@ def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
             ended = zipfile.ZipInfo("output_log.txt", (2026, 1, day, 21, 50, 0))
             packed.writestr(ended, log)
 
-    opened = [*files, files[0]]
+    opened = [*files, files[1], files[0]]
     run(tmp_path, _open_replays, ("-c", _WITH_FILES, *map(str, opened)))
 
     assert all(file.exists() for file in files)

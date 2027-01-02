@@ -504,9 +504,11 @@ class MainFrame(wx.Frame):
         opened = [page for page in opened if not _is_removed(page)]
         for page in opened:
             # It may have a row already, or one that says it couldn't be read.
-            for old in self.games.of_same_file(page):
-                self.games.remove(old)
-            self.games.add(page)
+            rows = self.games.of_same_file(page)
+            if rows != [page]:
+                for old in rows:
+                    self.games.remove(old)
+                self.games.add(page)
         if opened:
             self.games.go_to(opened[0])
         if problems:
