@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import wx
 
-from stonereader.prototype.cards import Cards
+from stonereader.prototype.cards import CLASSES, COSTS, Cards
 from stonereader.prototype.pages import Page, Row, notice
 
 logger = logging.getLogger(__name__)
@@ -47,8 +47,12 @@ class _List(wx.ListBox):
 
     def show(self, rows: list[str]) -> None:
         """Replace the rows and start at the first."""
+        # Otherwise it draws again for each row, and 2,000 take half a second.
+        self.Freeze()
         self.Set(rows)
-        self.select(0)
+        if rows:
+            self.SetSelection(0)
+        self.Thaw()
 
     def select(self, row: int) -> None:
         self.Freeze()
@@ -65,24 +69,26 @@ class _List(wx.ListBox):
             self.Thaw()
 
 
-class _Rows(wx.Panel):
-    """Rows above, and the selected row's details below."""
+class _Rows:
+    """Rows above, and the selected row's details below.
 
-    def __init__(self, parent: wx.Window, label: str) -> None:
-        super().__init__(parent)
+    They go straight in your panel. In one of their own, the access keys of
+    anything outside it wouldn't work from here.
+    """
+
+    def __init__(self, panel: wx.Panel, label: str) -> None:
         self._rows: list[Row] = []
-        rows_label = wx.StaticText(self, label=label)
-        self.list = _List(self, [])
-        details_label = wx.StaticText(self, label="&Details")
+        rows_label = wx.StaticText(panel, label=label)
+        self.list = _List(panel, [])
+        details_label = wx.StaticText(panel, label="&Details")
         # Unwrapped, so each line reads whole.
         self.details = wx.TextCtrl(
-            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP
+            panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP
         )
-        sizer = wx.BoxSizer(wx.VERTICAL)
+        self.sizer = wx.BoxSizer(wx.VERTICAL)
         for text, control in ((rows_label, self.list), (details_label, self.details)):
-            sizer.Add(text, 0, wx.LEFT | wx.TOP, _MARGIN)
-            sizer.Add(control, 1, wx.EXPAND | wx.ALL, _MARGIN)
-        self.SetSizer(sizer)
+            self.sizer.Add(text, 0, wx.LEFT | wx.TOP, _MARGIN)
+            self.sizer.Add(control, 1, wx.EXPAND | wx.ALL, _MARGIN)
         self.list.Bind(wx.EVT_LISTBOX, lambda _event: self._show_details())
         self.list.Bind(wx.EVT_KEY_DOWN, self._on_key)
 
@@ -103,8 +109,8 @@ class _Rows(wx.Panel):
 
     def _show_details(self) -> None:
         row = self.list.GetSelection()
-        if row != wx.NOT_FOUND:
-            self.details.ChangeValue(self._rows[row].details)
+        details = "" if row == wx.NOT_FOUND else self._rows[row].details
+        self.details.ChangeValue(details)
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         steps: dict[int, int] = {wx.WXK_PAGEDOWN: 1, wx.WXK_PAGEUP: -1}
@@ -165,32 +171,44 @@ class _Pages(wx.Panel):
 
 
 class _Search(wx.Panel):
-    """A box to look cards up with, and the cards it found."""
+    """A box and two filters to look cards up with, and the cards found."""
 
     def __init__(self, parent: wx.Window) -> None:
         super().__init__(parent)
         self._cards: Cards | None = None
-        self._waiting = ""
-        label = wx.StaticText(self, label="&Look up cards by name or text, then Enter")
+        self._is_waiting = False
+        words_label = wx.StaticText(
+            self, label="&Look up cards by name or text, then Enter"
+        )
         self.words = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
+        class_label = wx.StaticText(self, label="&Class")
+        self._class = wx.Choice(self, choices=["Any class", *CLASSES])
+        cost_label = wx.StaticText(self, label="&Mana cost")
+        self._cost = wx.Choice(self, choices=["Any cost", *COSTS])
         self._found = _Rows(self, "Cards f&ound")
+        above = wx.FlexGridSizer(3, _MARGIN, _MARGIN)
+        above.AddGrowableCol(0)
+        for label in (words_label, class_label, cost_label):
+            above.Add(label)
+        above.Add(self.words, 0, wx.EXPAND)
+        for choice in (self._class, self._cost):
+            choice.SetSelection(0)
+            above.Add(choice)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(label, 0, wx.LEFT | wx.TOP, _MARGIN)
-        sizer.Add(self.words, 0, wx.EXPAND | wx.ALL, _MARGIN)
-        sizer.Add(self._found, 1, wx.EXPAND)
+        sizer.Add(above, 0, wx.EXPAND | wx.ALL, _MARGIN)
+        sizer.Add(self._found.sizer, 1, wx.EXPAND)
         self.SetSizer(sizer)
         self.words.Bind(wx.EVT_TEXT_ENTER, lambda _event: self._search())
+        self.Bind(wx.EVT_CHOICE, lambda _event: self._look_up())
 
     def use(self, cards: Cards) -> None:
         """Search these cards from now on, starting with any search in waiting."""
         if self._cards and not cards:
             return  # The old ones are better than none.
         self._cards = cards
-        if self._waiting:
+        if self._is_waiting:
             # You may have gone to another tab since, so leave the focus be.
-            self._found.show(self._find(self._waiting))
-        if cards:
-            self._waiting = ""
+            self._look_up()
 
     def give_up(self) -> None:
         """Stop waiting for cards that couldn't be loaded."""
@@ -198,21 +216,38 @@ class _Search(wx.Panel):
             self.use(Cards([]))
 
     def _search(self) -> None:
-        words = self.words.GetValue().strip()
-        if not words:
-            return
-        self._waiting = "" if self._cards else words
-        # Going there first keeps the first card from being read twice.
-        self._found.list.Clear()
-        self._found.list.SetFocus()
-        self._found.show(self._find(words))
+        """Look cards up and go to them, if there's anything to look for."""
+        if any(self._sought()):
+            # Going there first keeps the first card from being read twice.
+            self._found.list.Clear()
+            self._found.list.SetFocus()
+            self._look_up()
 
-    def _find(self, words: str) -> list[Row]:
+    def _look_up(self) -> None:
+        self._is_waiting = not self._cards
+        self._found.show(self._find(*self._sought()))
+
+    def _sought(self) -> tuple[str, str, str]:
+        """Return the words, class and cost to look for, each "" if it's any."""
+        card_class, cost = (
+            choice.GetStringSelection() if choice.GetSelection() > 0 else ""
+            for choice in (self._class, self._cost)
+        )
+        return self.words.GetValue().strip(), card_class, cost
+
+    def _find(self, words: str, card_class: str, cost: str) -> list[Row]:
+        if not (words or card_class or cost):
+            return []
         if self._cards is None:
             return notice("Loading cards").rows
         if not self._cards:
             return notice("StoneReader couldn't download the card data").rows
-        return self._cards.search(words) or notice(f"No cards match {words}").rows
+        found = self._cards.search(words, *filter(None, (card_class, cost)))
+        # Such as "No Mage cards that cost 3 mana match dragon".
+        costing = cost and f"that cost {cost}"
+        matching = words and f"match {words}"
+        none = " ".join(filter(None, ("No", card_class, "cards", costing, matching)))
+        return found or notice(none).rows
 
 
 class MainFrame(wx.Frame):
@@ -331,7 +366,9 @@ class PageFrame(wx.Frame):
 
     def __init__(self, parent: wx.Window | None, page: Page, label: str) -> None:
         super().__init__(parent, title=page.title, size=wx.Size(1000, 700))
-        self.rows = _Rows(self, label)
+        panel = wx.Panel(self)
+        self.rows = _Rows(panel, label)
+        panel.SetSizer(self.rows.sizer)
         # Page Up and Page Down stay out of the shortcuts, which would take
         # them from the details box too.
         _add_menu(

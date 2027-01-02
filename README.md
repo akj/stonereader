@@ -44,6 +44,9 @@ uv run python -m stonereader.prototype
 - In the cards tab, type part of a name or any words from the card, such as
   "discover dragon", and press Enter. It finds cards you can put in a deck and
   minions and spells from the Battlegrounds tavern.
+- Tab from there to the class and mana cost lists to narrow what you find. With
+  nothing typed, they list every card that fits, cheapest first. Battlegrounds
+  cards have neither, so choosing one leaves them out.
 
 Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
 downloaded once a day at most. Battlegrounds Duos games are listed but can't be

@@ -14,7 +14,7 @@ from pathlib import Path
 from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
-from tests.hidden_desktop import CTRL, DOWN, ENTER, ESCAPE, F5, TAB, App, drive
+from tests.hidden_desktop import CTRL, DOWN, ENTER, ESCAPE, F5, SHIFT, TAB, App, drive
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 
@@ -117,6 +117,68 @@ def _visit_each_tab(_session: Path, app: App) -> None:
 
 def test_each_tab_goes_straight_to_what_it_is_for(tmp_path: Path) -> None:
     run(tmp_path, _visit_each_tab)
+
+
+# The app with cards that only load once a file is there.
+_SLOW_CARDS = """
+import sys
+import time
+from pathlib import Path
+from stonereader.prototype import __main__
+
+load = __main__.load_cards
+
+def slowly():
+    while not Path(sys.argv[1]).exists():
+        time.sleep(0.05)
+    return load()
+
+__main__.load_cards = slowly
+__main__.main()
+"""
+
+
+def _filter_cards(session: Path, app: App) -> None:
+    app.wait_for("Loading games")
+    app.press(TAB, CTRL)
+    app.wait_for("Loading decks")
+    app.press(TAB, CTRL)
+    app.wait_for("")
+    app.press(TAB)
+    app.wait_for("&Class: Any class")
+    app.press(DOWN)
+    # Tab only gets here if the focus stayed on the classes.
+    app.press(TAB)
+    app.wait_for("&Mana cost: Any cost")
+    app.press(TAB)
+    app.wait_for("Loading cards")
+    (session.parents[2] / "ready").touch()
+    app.wait_for("Blackwing Experiment, 2 mana")
+    app.press(TAB, SHIFT)
+    app.wait_for("&Mana cost: Any cost")
+    app.type("3")
+    app.press(TAB)
+    app.wait_for("Chillfallen Baron, 3 mana")
+    app.press(TAB, SHIFT)
+    app.wait_for("&Mana cost: 3 mana")
+    app.type("0")
+    app.press(TAB, SHIFT)
+    app.wait_for("&Class: Death Knight")
+    app.press(TAB, SHIFT)
+    app.wait_for("")
+    app.press(ENTER)
+    app.wait_for("No Death Knight cards that cost 0 mana")
+    app.press_alt("c")
+    app.wait_for("&Class: Death Knight")
+    app.press(TAB, SHIFT)
+    app.wait_for("")
+    app.type("shield")
+    app.press(ENTER)
+    app.wait_for("No Death Knight cards that cost 0 mana match shield")
+
+
+def test_filters_wait_for_cards_and_leave_the_focus_alone(tmp_path: Path) -> None:
+    run(tmp_path, _filter_cards, ("-c", _SLOW_CARDS, str(tmp_path / "ready")))
 
 
 def _look_at_their_hand(session: Path, app: App) -> None:

@@ -21,7 +21,7 @@ _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 # Windows' own numbers for keys. wx has others.
-TAB, ENTER, CTRL, ESCAPE, DOWN, F5 = 0x09, 0x0D, 0x11, 0x1B, 0x28, 0x74
+TAB, ENTER, SHIFT, CTRL, ESCAPE, DOWN, F5 = 0x09, 0x0D, 0x10, 0x11, 0x1B, 0x28, 0x74
 # Page Up to Down, Insert and Delete, which the number pad has too.
 _EXTENDED = {*range(0x21, 0x29), 0x2D, 0x2E}
 
@@ -29,10 +29,10 @@ _GENERIC_ALL = 0x10000000
 _CREATE_UNICODE_ENVIRONMENT = 0x400
 _EVENT_OBJECT_FOCUS = 0x8005
 _WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x10, 0x100, 0x101, 0x102
-_WM_HOTKEY = 0x312
+_WM_GETTEXT, _WM_SYSCHAR, _WM_HOTKEY = 0x0D, 0x106, 0x312
 _LB_GETTEXT, _LB_GETTEXTLEN = 0x189, 0x18A
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
-_GA_ROOT = 2
+_GA_ROOT, _GW_HWNDPREV = 2, 3
 
 _WinEvent = ctypes.WINFUNCTYPE(
     None,
@@ -93,6 +93,8 @@ _user32.SetWinEventHook.argtypes = [
     wintypes.DWORD,
 ]
 _user32.SetWinEventHook.restype = wintypes.HANDLE
+_user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetWindow.restype = wintypes.HWND
 _user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
 _user32.SendMessageW.argtypes = [
     wintypes.HWND,
@@ -139,6 +141,11 @@ class App:
         focus, pressed = self._focus(), 1 | (key in _EXTENDED) << 24
         _user32.PostMessageW(focus, _WM_KEYDOWN, key, pressed)
         _user32.PostMessageW(focus, _WM_KEYUP, key, pressed | 0xC0000000)
+
+    def press_alt(self, letter: str) -> None:
+        """Press Alt and a letter where the focus is. ``heard`` starts over."""
+        self.heard.clear()
+        _user32.PostMessageW(self._focus(), _WM_SYSCHAR, ord(letter), 1 | 1 << 29)
 
     def hotkey(self, number: int) -> None:
         """Answer a hotkey the way Windows would. ``heard`` starts over."""
@@ -246,7 +253,7 @@ def _start(desktop: str, args: list[str], env: dict[str, str]) -> _ProcessInfo:
 
 
 def _text(window: wintypes.HWND, child: int) -> str:
-    """Return a list's item, or what any other window says it is."""
+    """Return a list's item, a drop-down list's label and choice, or a window's title."""
     kind, text = (ctypes.create_unicode_buffer(1000) for _ in range(2))
     _user32.GetClassNameW(window, kind, len(kind))
     if child > 0 and kind.value == "ListBox":
@@ -254,6 +261,13 @@ def _text(window: wintypes.HWND, child: int) -> str:
         # The row can change before it's copied, and nothing limits the copy.
         text = ctypes.create_unicode_buffer(max(length, 0) + 10_000)
         _user32.SendMessageW(window, _LB_GETTEXT, child - 1, text)
+    elif kind.value == "ComboBox":
+        # Windows names it after the text before it.
+        label = wintypes.HWND(_user32.GetWindow(window, _GW_HWNDPREV))
+        _user32.GetWindowTextW(label, text, len(text))
+        choice = ctypes.create_unicode_buffer(1000)
+        _user32.SendMessageW(window, _WM_GETTEXT, len(choice), choice)
+        return f"{text.value}: {choice.value}"
     else:
         _user32.GetWindowTextW(window, text, len(text))
     return text.value
