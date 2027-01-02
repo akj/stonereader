@@ -543,6 +543,7 @@ def test_a_damaged_card_is_only_one_unknown_card(tmp_path: Path) -> None:
         {**whole, "id": "G", "dbfId": []},
         {**whole, "id": "I", "armor": True},
         {**whole, "id": "J", "runeCost": {"frost": None}},
+        {**whole, "id": "", "collectible": True},
         {"name": "H"},
         "H",
     ]

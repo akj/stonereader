@@ -42,7 +42,7 @@ _BUSY = "Another program is using the clipboard. Try again."
 _SOUNDS = "Card &sounds\tCtrl+L"
 # Finding sounds is over sooner than this, except after Hearthstone changes.
 _SOON_MS = 300
-_SW_RESTORE = 9
+_SW_RESTORE, _GW_OWNER = 9, 4
 _LB_GETCARETINDEX = 0x19F
 
 
@@ -948,8 +948,10 @@ def _is_from(window: wx.Window | None, handle: int) -> bool:
     """Return whether a handle is this window's, or that of one opened from it."""
     if not window:
         return False
+    # A message box is Windows' own, so only its owner is known here.
+    handles = handle, _user32.GetWindow(handle, _GW_OWNER)
     opened = window.GetChildren()
-    return window.GetHandle() == handle or any(_is_from(w, handle) for w in opened)
+    return window.GetHandle() in handles or any(_is_from(w, handle) for w in opened)
 
 
 def show_running() -> None:

@@ -871,6 +871,7 @@ def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) ->
 # there, the window in front is another program's, with the number in it. Each window
 # that should come forward is written down, and one of StoneReader's does. So is what's
 # said, and each message box with the window it's from.
+# Number 999 is a message box of StoneReader's own, which is Windows' and not wx's.
 _ANYWHERE = """
 import sys
 import time
@@ -902,6 +903,8 @@ class Windows:
         return getattr(real, name)
     def GetForegroundWindow(self):
         return int(other.read_text()) if other.exists() else real.GetActiveWindow()
+    def GetWindow(self, window, how):
+        return real.GetActiveWindow() if window == 999 else real.GetWindow(window, how)
     def SetForegroundWindow(self, window):
         note("asked.txt", window)
         if not real.IsWindow(window):
@@ -985,6 +988,14 @@ def _look_up_cards(session: Path, app: App) -> None:
     app.wait_for(_BOX)
     app.press(ESCAPE)
     _wait_to_go_back(folder, 777, 777, 888)
+    # And with a message still open, not to that.
+    app.hotkey(3)
+    app.wait_for(_BOX)
+    (folder / "elsewhere").write_text("999")
+    app.hotkey(3)
+    app.wait_for(_BOX)
+    app.press(ESCAPE)
+    _wait_to_go_back(folder, 777, 777, 888, 888)
 
 
 def test_a_copied_name_opens_the_search_from_any_program(tmp_path: Path) -> None:
@@ -1000,7 +1011,7 @@ def test_a_copied_name_opens_the_search_from_any_program(tmp_path: Path) -> None
         "Another program is using the clipboard. Try again.",
     ]
     # Only when you pressed the key, and not before there was anything to look in.
-    assert len((tmp_path / "read.txt").read_text().splitlines()) == 6
+    assert len((tmp_path / "read.txt").read_text().splitlines()) == 8
 
 
 def _look_at_decks(session: Path, app: App) -> None:

@@ -455,7 +455,8 @@ def _is_card(card: Any) -> bool:
     numbers = [card[fact] for fact in _NUMBERS & card.keys()]
     runes = card.get("runeCost", {})
     return (
-        all(isinstance(each, list) for each in lists)
+        card["id"] != ""
+        and all(isinstance(each, list) for each in lists)
         and all(isinstance(text, str) for text in chain(texts, *lists))
         and isinstance(runes, dict)
         # True and False are numbers too, to Python.
