@@ -12,6 +12,7 @@ import threading
 from bisect import bisect
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from math import inf
 from pathlib import Path
 
@@ -31,6 +32,7 @@ _TITLE = "StoneReader"
 _MARGIN = 8
 _BUSY = "Another program is using the clipboard. Try again."
 _SW_RESTORE = 9
+_LB_GETCARETINDEX = 0x19F
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,12 @@ class _List(wx.ListBox):
 
     def _on_key(self, event: wx.KeyEvent) -> None:
         self.Freeze()
+        # When a row is put in above yours, Windows moves the selection along with
+        # it, but not the place an arrow key counts from.
+        row = self.GetSelection()
+        counts_from = _user32.SendMessageW(self.GetHandle(), _LB_GETCARETINDEX, 0, 0)
+        if row not in (wx.NOT_FOUND, counts_from):
+            self.SetSelection(row)
         wx.CallAfter(self._thaw)
         event.Skip()
 
@@ -184,8 +192,8 @@ class _Pages(wx.Panel):
         self.list.show([only_row])
 
     def add(self, *pages: Page) -> None:
-        self.is_waiting = False
         for page in pages:
+            self.is_waiting = False
             if page in self._pages:
                 continue
             at = bisect(self._pages, self._order(page), key=self._order)
@@ -428,7 +436,7 @@ class MainFrame(wx.Frame):
             case DeckPage(is_kept=True) as page:
                 question = f"Remove {page.deck.name}? StoneReader has no other copy."
             case GamePage(file=Path()) as page:
-                question = "Remove this game? The file you opened stays where it is."
+                question = "Remove this game? StoneReader deletes its copy of the file."
             case _:
                 _say(
                     "You can remove decks you pasted and games you opened from a file."
@@ -460,7 +468,12 @@ class MainFrame(wx.Frame):
         for path in paths:
             try:
                 opened.append(library.replays.open(path, library.cards))
+            except ValueError:
+                problems.append(
+                    f"StoneReader found no game it can read in {path.name}."
+                )
             except Exception as exc:
+                logger.exception("could not open %s", path)
                 problems.append(f"StoneReader could not open {path.name}: {exc}.")
         wx.CallAfter(self._show_opened, opened, problems)
 
@@ -558,7 +571,9 @@ def show_running() -> None:
 
 def _newest_first(page: Page) -> float:
     """Order games by when they were played, after anything that isn't a game."""
-    return -page.started.timestamp() if isinstance(page, GamePage) else -inf
+    if not isinstance(page, GamePage):
+        return -inf
+    return -(page.started - datetime.min).total_seconds()
 
 
 def _choose_files(parent: wx.Window) -> list[Path]:

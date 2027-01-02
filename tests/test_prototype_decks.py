@@ -237,6 +237,13 @@ def test_the_old_apps_decks_come_along_and_its_database_stays(tmp_path: Path) ->
     assert path.read_bytes() == before
 
 
+def test_an_old_database_without_decks_keeps_none_away(tmp_path: Path) -> None:
+    sqlite3.connect(tmp_path / "stonereader.db").close()
+
+    assert Kept(tmp_path).add(SHARED)
+    assert kept(tmp_path) == ["Burn Mage, Wild Mage, kept in StoneReader"]
+
+
 @pytest.mark.parametrize("damaged", ["[{", "{}", '[{"name": null, "code": "A"}]'])
 def test_a_damaged_list_of_kept_decks_says_so_and_is_left_alone(
     tmp_path: Path, damaged: str

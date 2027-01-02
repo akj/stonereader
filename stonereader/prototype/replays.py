@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
+import time
 import zipfile
+from codecs import BOM_UTF8
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime
@@ -18,6 +21,7 @@ from threading import Lock
 from xml.etree import ElementTree
 
 from hearthstone.enums import GameTag
+from hslog.packets import Block
 from hsreplay.document import HSReplayDocument
 
 from stonereader.prototype.cards import Cards
@@ -52,17 +56,18 @@ class Replays:
 
     def open(self, path: Path, cards: Cards) -> GamePage:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
+        self._kept()  # The old app's come first, or they never would.
+        copy = self._folder / _name(path)
+        if copy.exists():
+            return _page(copy, cards)
         try:
             page = _page(path, cards)
         except OSError:
             raise
         except Exception as exc:
             logger.warning("could not open %s: %r", path, exc)
-            raise ValueError("it isn't a replay, or it's damaged") from exc
-        kept = self._kept()
-        copy = self._folder / _name(path)
-        if copy not in kept:
-            _copy(path, copy)
+            raise ValueError("no game StoneReader can read") from exc
+        _copy(path, copy)
         return replace(page, file=copy)
 
     def remove(self, file: Path) -> None:
@@ -81,20 +86,26 @@ class Replays:
         partial.mkdir(parents=True, exist_ok=True)
         for (saved,) in old_app(self._home, "SELECT file_path FROM replays"):
             path = Path(saved)
-            if path.exists():
+            try:
                 _copy(path, partial / _name(path))
+            except OSError:  # One file that's gone mustn't keep the rest away.
+                logger.exception("could not bring over %s", path)
         partial.replace(self._folder)
 
 
 def _name(path: Path) -> str:
     """Name a copy by what's in it, so the same game is never kept twice."""
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    return f"{digest[:32]}{path.suffix.lower()}"
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:32]
 
 
 def _copy(path: Path, copy: Path) -> None:
+    """Copy a file and when it was written, which may be all that dates a game.
+
+    Nothing else comes along, such as being read-only.
+    """
     partial = copy.with_name(f"{copy.name}.partial")
-    shutil.copy2(path, partial)
+    shutil.copyfile(path, partial)
+    os.utime(partial, ns=(time.time_ns(), path.stat().st_mtime_ns))
     partial.replace(copy)
 
 
@@ -104,10 +115,13 @@ def _written(path: Path) -> datetime:
 
 def _page(path: Path, cards: Cards) -> GamePage:
     log = _read_log(path) if zipfile.is_zipfile(path) else _read_xml(path)
+    # A file that's cut short can still start like a game.
+    if not any(isinstance(each, Block) for tree in log.trees for each in tree.packets):
+        raise ValueError("nothing happens in this game")
     # A reconnect makes it two, but still the same game.
-    seeds = {dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees}
-    if len(seeds) != 1:
-        raise ValueError(f"{len(seeds)} games in a file")
+    seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
+    if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
+        raise ValueError("more than one game in a file")
     page = read_game(log, cards)
     return replace(page, title=f"From a file, {page.title}", file=path)
 
@@ -115,7 +129,7 @@ def _page(path: Path, cards: Cards) -> GamePage:
 def _read_log(path: Path) -> GameLog:
     with zipfile.ZipFile(path) as packed:
         written = datetime(*packed.getinfo(_LOG).date_time)
-        return lone_game(packed.read(_LOG), written)
+        return lone_game(packed.read(_LOG).removeprefix(BOM_UTF8), written)
 
 
 def _read_xml(path: Path) -> GameLog:
@@ -130,6 +144,6 @@ def _read_xml(path: Path) -> GameLog:
         deck=None,
         watched=False,
         trees=tuple(HSReplayDocument.from_xml(xml).to_packet_tree()),
-        game_type=int(about.get("type", 0)),
-        format_type=int(about.get("format", 0)),
+        game_type=int(about.get("type") or 0),
+        format_type=int(about.get("format") or 0),
     )

@@ -184,7 +184,8 @@ def lone_game(log: bytes, written: datetime) -> GameLog:
     if first is None:
         raise ValueError("no game in this log")
     stamp = first[1].decode("utf-8", "replace")
-    [started] = _dated(written - timedelta(days=1), [stamp])
+    # A ZIP rounds its times, so the log can seem older than its first line.
+    [started] = _dated(written - timedelta(hours=23), [stamp])
     return _read([_Stretch(started, b"", deck=None, log=log)])
 
 

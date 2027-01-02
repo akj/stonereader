@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
+import stat
 import zipfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -57,61 +60,75 @@ def test_both_kinds_of_file_read_like_your_own_games(tmp_path: Path) -> None:
 
 
 def test_a_game_is_kept_once_until_you_remove_it(tmp_path: Path) -> None:
-    file = hdtreplay(tmp_path / "friend.hdtreplay", WIN)
-    Replays(tmp_path).open(file, CARDS)
-    again = Replays(tmp_path).open(file.rename(tmp_path / "again.hdtreplay"), CARDS)
+    file = hsreplay(tmp_path / "friend.hsreplay", WIN)
+    file.chmod(stat.S_IREAD)
+    first = Replays(tmp_path).open(file, CARDS)
+    # The same file again, with another name and ending.
+    again = tmp_path / "again.xml"
+    shutil.copyfile(file, again)
+    assert Replays(tmp_path).open(again, CARDS) == first
     assert kept(tmp_path) == [TITLE]
 
-    assert again.file
-    Replays(tmp_path).remove(again.file)
+    assert first.file
+    Replays(tmp_path).remove(first.file)
 
     assert kept(tmp_path) == []
-    assert (tmp_path / "again.hdtreplay").exists()
+    assert file.exists()
 
 
-def _damaged(tmp_path: Path) -> dict[str, Path]:
-    """Return files that have no game to open, by what's wrong with each."""
-    whole = hsreplay(tmp_path / "whole.xml", WIN).read_bytes()
-    packed = hdtreplay(tmp_path / "whole.hdtreplay", WIN).read_bytes()
-    with zipfile.ZipFile(tmp_path / "photos.zip", "w") as photos:
+def _half(whole: Path) -> Path:
+    data = whole.read_bytes()
+    whole.write_bytes(data[: len(data) // 2])
+    return whole
+
+
+def _xml(inside: str) -> Callable[[Path], Path]:
+    def write(path: Path) -> Path:
+        path.write_text(f"<HSReplay version='1.7'>{inside}</HSReplay>", "utf-8")
+        return path
+
+    return write
+
+
+def _another_zip(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as photos:
         photos.writestr("photo.txt", "not a log")
-    files = {
-        "text": b"not a replay",
-        "no game": b"<HSReplay version='1.7'></HSReplay>",
-        "an empty game": b"<HSReplay version='1.7'><Game/></HSReplay>",
-        "half the XML": whole[: len(whole) // 2],
-        "half the ZIP": packed[: len(packed) // 2],
-        "another ZIP": (tmp_path / "photos.zip").read_bytes(),
-    }
-    paths = {}
-    for name, data in files.items():
-        paths[name] = tmp_path / f"{name}.hsreplay"
-        paths[name].write_bytes(data)
-    paths["an empty log"] = hdtreplay(tmp_path / "empty.hdtreplay", "")
-    paths["two games"] = hdtreplay(tmp_path / "two.hdtreplay", REWIND + WIN)
-    return paths
+    return path
 
 
-@pytest.mark.parametrize(
-    "problem",
-    [
-        "text",
-        "no game",
-        "an empty game",
-        "half the XML",
-        "half the ZIP",
-        "another ZIP",
-        "an empty log",
-        "two games",
-    ],
-)
+TWO = REWIND + WIN
+DAMAGED: dict[str, Callable[[Path], Path]] = {
+    "no game": _xml(""),
+    "an empty game": _xml("<Game/>"),
+    "a game without players": _xml("<Game><GameEntity id='1'/></Game>"),
+    "half a file": lambda path: _half(hsreplay(path, WIN)),
+    "another ZIP": _another_zip,
+    "an empty log": lambda path: hdtreplay(path, ""),
+    "only the start": lambda path: hdtreplay(path, WIN[: WIN.index("BLOCK_START")]),
+    "two games": lambda path: hdtreplay(path, TWO),
+    "two games without seeds": lambda path: hdtreplay(
+        path, TWO.replace("tag=GAME_SEED", "tag=TURN")
+    ),
+}
+
+
+@pytest.mark.parametrize("problem", DAMAGED)
 def test_a_file_without_one_whole_game_adds_nothing(
     tmp_path: Path, problem: str
 ) -> None:
-    with pytest.raises(ValueError, match="it isn't a replay, or it's damaged"):
-        Replays(tmp_path / "home").open(_damaged(tmp_path)[problem], CARDS)
+    file = DAMAGED[problem](tmp_path / "file")
+    with pytest.raises(ValueError, match="no game StoneReader can read"):
+        Replays(tmp_path / "home").open(file, CARDS)
 
     assert kept(tmp_path / "home") == []
+
+
+def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) -> None:
+    later = WIN.replace("D 02:27:5", "D 02:45:0")
+
+    page = Replays(tmp_path).open(hdtreplay(tmp_path / "file", f"\ufeff{later}"), CARDS)
+
+    assert page.title.endswith("January 3, 2:45 AM")
 
 
 def test_the_old_apps_games_come_along_and_its_files_stay(tmp_path: Path) -> None:
@@ -120,7 +137,7 @@ def test_the_old_apps_games_come_along_and_its_files_stay(tmp_path: Path) -> Non
     saved = hsreplay(home / "saved.hsreplay", WIN)
     with sqlite3.connect(home / "stonereader.db") as database:
         database.execute("CREATE TABLE replays (file_path TEXT)")
-        gone = home / "gone.hsreplay"
+        gone = home / "moved" / "gone.hsreplay"
         database.executemany(
             "INSERT INTO replays VALUES (?)", [(str(saved),), (str(gone),)]
         )
