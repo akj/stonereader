@@ -48,8 +48,10 @@ _FROM = {False: "From a file, ", True: "From a file, counted, "}
 class Replays:
     """The replay files StoneReader has a copy of, each once.
 
-    Those you counted as yours have a file in ``counted`` as well, with what each
+    Those you counted as yours have a note in ``counted`` as well, with what each
     adds to your record. Reading that from the game would take up to a second.
+    Only the window's own thread changes the notes, so reading a game can't bring
+    back one you've taken away.
     """
 
     def __init__(self, home: Path) -> None:
@@ -79,8 +81,11 @@ class Replays:
             except Exception as exc:
                 logger.exception("could not read %s", path)
                 text = f"StoneReader could not read this file: {exc!r}"
-                page = GamePage("Unreadable game", notice(text).rows, _written(path))
-            yield self.marked(page, path)
+                rows = notice(text).rows
+                page = GamePage(
+                    "Unreadable game", rows, _written(path), is_unreadable=True
+                )
+            yield _from_file(page, path)
 
     def open(self, path: Path, cards: Cards) -> GamePage:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
@@ -92,12 +97,17 @@ class Replays:
                 logger.warning("could not read a game in %s: %r", path, exc)
                 raise ValueError("no game StoneReader can read") from exc
             _keep(snapshot, copy)
-        return self.marked(page, copy)
+        return _from_file(page, copy)
 
     def remove(self, file: Path) -> None:
-        """Delete a copy. The file it came from isn't touched."""
-        file.unlink()
+        """Delete a copy and its note, or neither. The file it's from isn't touched."""
+        noted = self.noted(file)
         self.count(file, None)
+        try:
+            file.unlink()
+        except OSError:
+            self.count(file, noted)
+            raise
 
     def count(self, file: Path, result: Result | None) -> None:
         """Count a game as yours from now on, or with no result, stop counting it."""
@@ -116,32 +126,18 @@ class Replays:
     def counted(self) -> list[Result]:
         """Return what each game you counted adds to your record."""
         files = [self._folder / each.name for each in self._counted.glob("*")]
-        found = [self._result(file) for file in files if file.exists()]
+        found = [self.noted(file) for file in files if file.exists()]
         return [result for result in found if result]
 
-    def _result(self, file: Path) -> Result | None:
-        """Return what a game counts as, if you counted it."""
+    def noted(self, file: Path) -> Result | None:
+        """Return what a game adds to your record, if you counted it."""
         try:
-            saved = json.loads((self._counted / file.name).read_bytes())
-            started = datetime.fromisoformat(saved["started"])
-            against, won = saved["against"], saved["won"]
-            return Result(saved["seed"], started, "", against, won, file)
+            return _result(json.loads((self._counted / file.name).read_bytes()), file)
         except FileNotFoundError:
             return None
         except Exception:  # It's listed as not counted, so you can count it again.
             logger.exception("could not tell what %s counts as", file)
             return None
-
-    def marked(self, page: GamePage, file: Path) -> GamePage:
-        """Say in a game's title that it's from a file, and whether you counted it."""
-        counted = self._result(file)
-        if counted and page.result and counted != replace(page.result, file=file):
-            # StoneReader reads it better now, or knows a card it didn't.
-            self.count(file, page.result)
-        title = _FROM[counted is not None] + page.title.removeprefix(
-            _FROM[page.is_counted]
-        )
-        return replace(page, title=title, file=file, is_counted=counted is not None)
 
     def _bring_over(self) -> None:
         """Copy each game the old app saved, once. Then you can remove them too."""
@@ -176,6 +172,30 @@ class Replays:
             yield snapshot, self._folder / _name(snapshot)
         finally:
             snapshot.unlink(missing_ok=True)
+
+
+def marked(page: GamePage, is_counted: bool) -> GamePage:
+    """Say in a game's title that it's from a file, and whether it counts."""
+    title = page.title.removeprefix(_FROM[page.is_counted])
+    return replace(page, title=_FROM[is_counted] + title, is_counted=is_counted)
+
+
+def _from_file(page: GamePage, file: Path) -> GamePage:
+    result = page.result and replace(page.result, file=file)
+    return marked(replace(page, file=file, result=result), is_counted=False)
+
+
+def _result(saved: Any, file: Path) -> Result:
+    match saved:
+        case {
+            "seed": str(seed),
+            "started": str(at),
+            "against": str(against),
+            "won": bool(won),
+        }:
+            started = datetime.fromisoformat(at).replace(tzinfo=None)
+            return Result(seed, started, "", against, won, file)
+    raise ValueError("this isn't what StoneReader notes of a game")
 
 
 def _name(path: Path) -> str:

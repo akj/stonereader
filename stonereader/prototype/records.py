@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import partial
 from heapq import merge
 from pathlib import Path
 
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.games import GamePage, Result, load_games, load_results
+from stonereader.prototype.games import GamePage, Result, load_results, load_some
 from stonereader.prototype.pages import Page, Row, notice
-from stonereader.prototype.replays import Replays
+from stonereader.prototype.replays import Replays, marked
 from stonereader.prototype.wording import count
+
+logger = logging.getLogger(__name__)
 
 _LATEST = 20
 
@@ -24,16 +28,38 @@ class Records:
         self._saved_dir = saved_dir
         self._cards = cards
         self._replays = replays
-        self._own = load_results(saved_dir, cards)
+        own, self._watched = load_results(saved_dir, cards)
+        self._own = _once(own)
 
     def all_decks(self) -> Page:
         """Return your whole record, with the games you've counted until now."""
-        # A game of your own can be in a file too, even in two.
-        found = [*self._replays.counted(), *self._own]
-        games = {each.seed or each.file: each for each in found}
-        results = sorted(games.values(), key=lambda each: each.started, reverse=True)
+        files = self._replays.counted()
+        played = [each for each in files if each.seed not in self._watched]
+        results = _once([*self._own, *played])
         rows = self.rows(results) or notice("No games won or lost yet").rows
         return Page(f"All decks, {record(results)}", rows)
+
+    def check(self, page: GamePage) -> GamePage:
+        """Say whether a game from a file counts, and correct what was noted of it.
+
+        Only for the window's own thread, as it can change the note.
+        """
+        if page.file is None:
+            return page
+        noted = self._replays.noted(page.file)
+        # If it was damaged since, the note is all there is to go by.
+        result = noted if page.is_unreadable else page.result
+        if result and result.seed in self._watched:
+            result = None
+        if noted and noted != result:
+            # It was watched, or StoneReader knows a card now that it didn't then.
+            try:
+                self._replays.count(page.file, result)
+            except OSError:
+                logger.exception("could not correct what %s counts as", page.file)
+        started = result.started if result else page.started
+        page = replace(page, result=result, started=started)
+        return marked(page, is_counted=noted is not None and result is not None)
 
     def with_deck(self, numbers: set[str]) -> list[Result]:
         """Return the results of a deck, by any number it has, newest first."""
@@ -58,11 +84,23 @@ class Records:
 
     def _games(self, results: list[Result]) -> Iterator[GamePage]:
         """Read the games behind a record, newest first."""
-        seeds = {each.seed for each in results if each.file is None}
-        own = load_games(self._saved_dir, self._cards, seeds)
-        copies = (each.file for each in results if each.file)
-        files = self._replays.read(copies, self._cards)
-        return merge(own, files, key=lambda page: page.started, reverse=True)
+        own = (each for each in results if each.file is None)
+        logged = load_some(self._saved_dir, self._cards, own)
+        files = (
+            # One that was damaged since doesn't say when it was played.
+            marked(replace(page, started=each.started), is_counted=True)
+            for each in results
+            if each.file
+            for page in self._replays.read([each.file], self._cards)
+        )
+        return merge(logged, files, key=lambda page: page.started, reverse=True)
+
+
+def _once(results: list[Result]) -> list[Result]:
+    """Return each game once, newest first. Your own goes before a file of it."""
+    best_last = sorted(results, key=lambda each: (each.file is None, each.started))
+    games = {each.seed or each.file: each for each in best_last}
+    return sorted(games.values(), key=lambda each: each.started, reverse=True)
 
 
 def record(results: list[Result]) -> str:

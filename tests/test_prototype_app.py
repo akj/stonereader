@@ -17,6 +17,7 @@ from pathlib import Path
 from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
+from stonereader.prototype.cards import Cards
 from stonereader.prototype.replays import Replays
 from stonereader.prototype.settings import Settings
 from tests.fake_sounds import write_hearthstone
@@ -351,6 +352,10 @@ def _open_what_a_record_counts(_session: Path, app: App) -> None:
     app.wait_for("Warrior against Death Knight. You went first.")
     app.press(ESCAPE)
     app.wait_for("Won against Death Knight, Odyn, 9 turns")
+    app.press(TAB)
+    app.wait_for("&Open")
+    app.press_alt("m")
+    app.wait_for("Won against Death Knight, Odyn, 9 turns")
     app.press(ESCAPE)
     app.wait_for("Against Death Knight, 1 win")
     app.press(ESCAPE)
@@ -506,10 +511,58 @@ def test_a_replay_counts_as_yours_until_you_take_it_back_or_remove_it(
         assert [each.name for each in kept if len(each.name) == 32] == []
 
 
-def _keep(tmp_path: Path, file: Path, is_counted: bool) -> Path:
+def _open_without_decks(app: App) -> None:
+    app.wait_for("Hearthstone has no logs")
+    app.press(ord("O"), CTRL)
+    app.wait_for("Druid against Rogue. Opponent went")
+    app.press(ESCAPE)
+    app.wait_for("From a file, Won against Rogue")
+    app.press(TAB, CTRL)
+    app.wait_for("No decks found")
+    _back_to_games(app, "From a file, Won against Rogue")
+    app.press(DELETE)
+    app.wait_for("&No")
+    app.press_alt("y")
+    app.wait_for("Hearthstone has no logs")
+    app.press(TAB, CTRL)
+    app.wait_for("No decks found")
+
+
+def test_a_file_that_does_not_count_leaves_an_empty_decks_tab_alone(
+    tmp_path: Path,
+) -> None:
+    file = tmp_path / "friend.hdtreplay"
+    _pack(file, day=3)
+    home = tmp_path / "home" / ".stonereader"
+    home.mkdir(parents=True)
+    shutil.copy(FIXTURES / "cards.json", home)
+
+    start(tmp_path, _open_without_decks, ("-c", _WITH_FILES, str(file)))
+
+
+def _open_a_corrected_record(_session: Path, app: App) -> None:
+    app.wait_for("")
+    _wait_until(lambda: app.rows() == 2)
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 2 wins, 0 losses")
+    app.press(ENTER)
+    app.wait_for("2 wins, 0 losses")
+    app.press(DOWN)
+    app.wait_for("Against Rogue, 1 win")
+
+
+def test_a_record_is_right_once_loading_has_corrected_a_game(tmp_path: Path) -> None:
+    file = tmp_path / "friend.hdtreplay"
+    _pack(file, day=3)
+    _keep(tmp_path, file, is_counted=True, cards=Cards([]))
+
+    run(tmp_path, _open_a_corrected_record)
+
+
+def _keep(tmp_path: Path, file: Path, is_counted: bool, cards: Cards = CARDS) -> Path:
     """Open a game before the app does, and return StoneReader's copy of it."""
     replays = Replays(tmp_path / "home" / ".stonereader")
-    page = replays.open(file, CARDS)
+    page = replays.open(file, cards)
     assert page.file
     if is_counted:
         replays.count(page.file, page.result)

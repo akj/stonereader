@@ -248,17 +248,19 @@ class _Pages(_Choices):
         read: Callable[[], Iterable[Page]],
         is_wanted: Callable[[], bool],
         none: str,
+        check: Callable[[Page], Page] = lambda page: page,
     ) -> None:
         """List pages as they're read, which another thread does until they aren't wanted.
 
-        ``none`` is what to say if there weren't any.
+        ``none`` is what to say if there weren't any. ``check`` can change a page on
+        the window's own thread, just before it's listed.
         """
 
         def add(page: Page) -> None:
             # What was read before can still be on its way here. And a file you've
             # opened since has a newer row.
             if is_wanted() and not _is_removed(page) and not self.of_same_file(page):
-                self.add(page)
+                self.add(check(page))
 
         def finish() -> None:
             if is_wanted() and self.is_waiting:
@@ -296,16 +298,17 @@ class _Pages(_Choices):
         games = (each for each in self._pages if isinstance(each, GamePage))
         return [each for each in games if each.file == page.file]
 
+    def has(self, page: Page) -> bool:
+        return page in self._pages
+
     def replace(self, page: Page, new: Page) -> None:
-        """Put a page where another is, or add it if that isn't here."""
-        if page not in self._pages:
-            self.add(new)
-            return
+        """Put a page where another is."""
         row = self._pages.index(page)
         self._pages[row] = new
         # If you're on it, you stay there and hear it. A list that's showing would
         # say so even without the focus.
-        self.list.SetString(row, new.title)
+        if new.title != page.title:
+            self.list.SetString(row, new.title)
 
     def remove(self, page: Page) -> None:
         row = self._pages.index(page)
@@ -585,7 +588,8 @@ class MainFrame(wx.Frame):
             case _:
                 _say(
                     "You can count Ranked and Casual games you opened from a file, if "
-                    "they were won or lost. Your own games count by themselves."
+                    "they were won or lost and you didn't just watch. Your own games "
+                    "count by themselves."
                 )
                 return
         if self.library is None:
@@ -598,14 +602,24 @@ class MainFrame(wx.Frame):
         else:
             # So you hear what it says now, even from the button.
             self.games.list.SetFocus()
-            self.games.replace(page, self.library.replays.marked(page, file))
+            self.games.replace(page, self.library.records.check(page))
             self._update_record()
 
     def _update_record(self) -> None:
         """Show your record with all decks as it is now."""
-        if self.library and not self.decks.is_waiting:
-            before, self._all_decks = self._all_decks, self.library.records.all_decks()
+        if self.library is None or self.decks.is_waiting:
+            return
+        before, self._all_decks = self._all_decks, self.library.records.all_decks()
+        if self.decks.has(before):
             self.decks.replace(before, self._all_decks)
+        elif self._all_decks.rows[0].games:
+            self.decks.add(self._all_decks)
+
+    def _check(self, page: Page) -> Page:
+        """Say whether a game counts that was read in the background."""
+        if self.library and isinstance(page, GamePage):
+            return self.library.records.check(page)
+        return page
 
     def _open_files(self) -> None:
         if self.library is None:
@@ -633,11 +647,8 @@ class MainFrame(wx.Frame):
         if not self or self.library is None:
             return
         # You may have removed or counted one while the rest were being read.
-        opened = [
-            self.library.replays.marked(page, page.file)
-            for page in opened
-            if page.file and not _is_removed(page)
-        ]
+        check = self.library.records.check
+        opened = [check(page) for page in opened if not _is_removed(page)]
         for page in opened:
             # It may have a row already, or one that says it couldn't be read.
             rows = self.games.of_same_file(page)
@@ -660,6 +671,7 @@ class MainFrame(wx.Frame):
                 partial(self._read, loading),
                 lambda: bool(self) and loading == self._loading,  # Until a refresh.
                 "No games found. Hearthstone hasn't kept a log of any",
+                self._check,
             )
         wx.CallAfter(self._finish, loading)
 
@@ -680,8 +692,9 @@ class MainFrame(wx.Frame):
                 self.decks.say("No decks found. Hearthstone lists them as you log in")
 
     def _finish(self, loading: int) -> None:
-        """Say so when the other tabs never got anything."""
+        """Correct your record, and say so when the other tabs never got anything."""
         if self and loading == self._loading:
+            self._update_record()
             if self.decks.is_waiting:
                 self.decks.say("The decks couldn't be loaded")
             self.cards.give_up()
@@ -740,7 +753,8 @@ class _RecordFrame(wx.Frame):
         self, parent: wx.Window, title: str, read: Callable[[], Iterable[Page]]
     ) -> None:
         super().__init__(parent, title=title, size=wx.Size(900, 600))
-        games = _Pages(self, "&Games", "&Plays", _newest_first)
+        # Alt+G is the menu.
+        games = _Pages(self, "Ga&mes", "&Plays", _newest_first)
         _add_menu(self, "&Go", ("&Close\tEsc", self.Close))
         games.button.SetDefault()
         games.wait("Loading games")

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import sqlite3
 import stat
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -20,10 +21,10 @@ from hsreplay.document import HSReplayDocument
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.games import GamePage
 from stonereader.prototype.logs import _read_line
-from stonereader.prototype.pages import Row
+from stonereader.prototype.pages import Page, Row
 from stonereader.prototype.records import Records
 from stonereader.prototype.replays import Replays
-from tests.test_prototype import CARDS, REWIND, WIN, play
+from tests.test_prototype import CARDS, REWIND, STOPPED, WATCHING, WIN, play
 from tests.test_prototype_decks import BATTLEGROUNDS
 
 TITLE = (
@@ -362,6 +363,20 @@ def test_the_old_apps_games_come_along_and_its_files_stay(tmp_path: Path) -> Non
     assert saved.read_bytes() == before
 
 
+def listed(home: Path) -> list[str]:
+    """Return the games from files as the Games tab has them after a restart."""
+    records = Records(home / "saved", CARDS, Replays(home))
+    pages = [page for page in Replays(home).load(CARDS) if isinstance(page, GamePage)]
+    return in_order([records.check(page) for page in pages])
+
+
+def in_order(pages: Iterable[Page]) -> list[str]:
+    """Return the titles of some games the way a window lists them."""
+    games = [page for page in pages if isinstance(page, GamePage)]
+    newest_first = sorted(games, key=lambda page: page.started, reverse=True)
+    return [page.title for page in newest_first]
+
+
 def all_decks(home: Path) -> list[Row]:
     """Return your record as it is after a restart."""
     return Records(home / "saved", CARDS, Replays(home)).all_decks().rows
@@ -382,8 +397,7 @@ def test_a_file_counts_once_you_say_so_until_you_take_it_back(tmp_path: Path) ->
 
     copy = count(tmp_path, file)
 
-    assert kept(tmp_path) == [COUNTED]
-    assert Replays(tmp_path).open(file, CARDS).title == COUNTED
+    assert listed(tmp_path) == [COUNTED]
     rows = all_decks(tmp_path)
     assert [row.text for row in rows] == [
         "1 win, 0 losses, 100 percent",
@@ -394,7 +408,7 @@ def test_a_file_counts_once_you_say_so_until_you_take_it_back(tmp_path: Path) ->
 
     Replays(tmp_path).count(copy, None)
 
-    assert kept(tmp_path) == [TITLE]
+    assert listed(tmp_path) == [TITLE]
     assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
 
 
@@ -403,7 +417,18 @@ def test_a_counted_game_you_remove_no_longer_counts(tmp_path: Path) -> None:
     Replays(tmp_path).remove(count(tmp_path, file))
 
     assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
-    assert Replays(tmp_path).open(file, CARDS).title == TITLE
+    Replays(tmp_path).open(file, CARDS)
+    assert listed(tmp_path) == [TITLE]
+
+
+def test_a_counted_game_is_removed_with_its_note_or_not_at_all(tmp_path: Path) -> None:
+    copy = count(tmp_path, hdtreplay(tmp_path / "friend.hdtreplay", WIN))
+    for file in (copy, tmp_path / "counted" / copy.name):
+        # Windows won't delete a file that's open.
+        with file.open("rb"), pytest.raises(PermissionError):
+            Replays(tmp_path).remove(copy)
+
+        assert listed(tmp_path) == [COUNTED]
 
 
 def test_a_game_counts_once_however_many_files_have_it(tmp_path: Path) -> None:
@@ -426,10 +451,68 @@ def test_a_game_counts_once_however_many_files_have_it(tmp_path: Path) -> None:
     ]
 
 
+def test_a_record_opens_only_the_time_it_counted(tmp_path: Path) -> None:
+    # You left a game, played another and came back to the first.
+    play(tmp_path, WIN + REWIND + WIN)
+
+    whole, _against = all_decks(tmp_path)
+
+    assert whole.text == "1 win, 0 losses, 100 percent"
+    assert whole.games
+    [game] = whole.games()
+    assert game.title.startswith("Won against Death Knight, Odyn Warrior, 9 turns")
+
+
+def test_a_record_reads_no_further_than_its_games(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    count(tmp_path, hdtreplay(tmp_path / "friend.hdtreplay", REWIND))
+    play(tmp_path, WIN)
+    another = WIN.replace("GAME_SEED value=", "GAME_SEED value=9")
+    play(tmp_path, another, decks="", session="2026_01_01_21_00_00")
+    oldest = tmp_path / "saved" / "Hearthstone_2025_12_01_21_00_00"
+    oldest.mkdir()
+    (oldest / "Power.log.gz").write_bytes(b"damaged")
+    for row in all_decks(tmp_path):
+        caplog.clear()
+        assert row.games
+        assert [*row.games()]
+        # It would say so if it got to the damaged one.
+        assert not [each for each in caplog.records if each.name.endswith(".logs")]
+
+
+def test_a_game_your_own_log_says_you_watched_never_counts(tmp_path: Path) -> None:
+    file = hdtreplay(tmp_path / "friend.hdtreplay", WIN)
+    count(tmp_path, file)  # Before StoneReader had saved that log.
+    play(tmp_path, WATCHING + WIN, decks="")
+
+    assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
+    assert listed(tmp_path) == [TITLE]
+    records = Records(tmp_path / "saved", CARDS, Replays(tmp_path))
+    assert records.check(Replays(tmp_path).open(file, CARDS)).result is None
+
+
+@pytest.mark.parametrize("log", [WATCHING + WIN, WIN + STOPPED], ids=["begins", "ends"])
+def test_a_file_that_says_it_was_watched_never_counts(tmp_path: Path, log: str) -> None:
+    played = hdtreplay(tmp_path / "played.hdtreplay", WIN)
+    result = Replays(tmp_path / "before").open(played, CARDS).result
+    watched = Replays(tmp_path).open(hdtreplay(tmp_path / "watched", log), CARDS)
+    assert watched.file
+    assert watched.result is None
+    # StoneReader didn't always look for that.
+    Replays(tmp_path).count(watched.file, result)
+
+    assert listed(tmp_path) == [
+        TITLE.replace("From a file, ", "From a file, Watched, ")
+    ]
+    assert [row.text for row in all_decks(tmp_path)] == ["No games won or lost yet"]
+
+
 def test_only_ranked_and_casual_games_that_ended_can_count(tmp_path: Path) -> None:
     tied = WIN.replace("=WON", "=TIED").replace("=LOST", "=TIED")
     for file, can_count in (
         (hsreplay(tmp_path / "casual.xml", WIN, mode="8"), True),
+        (hdtreplay(tmp_path / "stopped.hdtreplay", STOPPED + WIN), True),
         (hsreplay(tmp_path / "arena.xml", WIN, mode="3"), False),
         (hdtreplay(tmp_path / "tied.hdtreplay", tied), False),
         (hdtreplay(tmp_path / "unfinished.hdtreplay", WIN[: len(WIN) // 2]), False),
@@ -440,18 +523,40 @@ def test_only_ranked_and_casual_games_that_ended_can_count(tmp_path: Path) -> No
 
 def test_a_game_counted_without_card_data_learns_its_class(tmp_path: Path) -> None:
     file = hdtreplay(tmp_path / "friend.hdtreplay", WIN)
-    count(tmp_path, file, Cards([]))
+    copy = count(tmp_path, file, Cards([]))
+    # Only reading it changes nothing, as you may have taken it back meanwhile.
+    assert kept(tmp_path) == [TITLE]
     assert all_decks(tmp_path)[1].text.startswith("Against unknown class, 1 win")
 
-    assert kept(tmp_path) == [COUNTED]
+    # A note that can't be changed right now doesn't keep the game out of the list.
+    with (tmp_path / "counted" / copy.name).open("rb"):
+        assert listed(tmp_path) == [COUNTED]
+    assert listed(tmp_path) == [COUNTED]
 
     assert all_decks(tmp_path)[1].text.startswith("Against Death Knight, 1 win")
 
 
-def test_a_damaged_note_of_what_counts_leaves_that_game_out(tmp_path: Path) -> None:
+def test_a_damaged_counted_game_keeps_its_place(tmp_path: Path) -> None:
+    older = count(tmp_path, hdtreplay(tmp_path / "older.hdtreplay", REWIND))
+    count(tmp_path, hdtreplay(tmp_path / "newer.hdtreplay", WIN))
+    older.write_bytes(b"damaged")
+
+    titles = [COUNTED, "From a file, counted, Unreadable game"]
+    assert listed(tmp_path) == titles
+    whole = all_decks(tmp_path)[0]
+    assert whole.games
+    assert in_order(whole.games()) == titles
+
+
+@pytest.mark.parametrize("wrong", [{"won": 2}, {"won": "yes"}, {"against": None}, {}])
+def test_a_damaged_note_of_what_counts_leaves_that_game_out(
+    tmp_path: Path, wrong: dict[str, object]
+) -> None:
     count(tmp_path, hdtreplay(tmp_path / "older.hdtreplay", REWIND))
     copy = count(tmp_path, hdtreplay(tmp_path / "friend.hdtreplay", WIN))
-    (tmp_path / "counted" / copy.name).write_text("{")
+    note = tmp_path / "counted" / copy.name
+    facts = json.loads(note.read_bytes())
+    note.write_text(json.dumps(facts | wrong) if wrong else "{")
 
     assert all_decks(tmp_path)[0].text == "1 win, 0 losses, 100 percent"
-    assert TITLE in kept(tmp_path)
+    assert TITLE in listed(tmp_path)

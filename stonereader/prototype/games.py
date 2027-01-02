@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import chain, takewhile
@@ -16,7 +16,14 @@ from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.logs import GameLog, deck_games, games, save, sessions
+from stonereader.prototype.logs import (
+    GameLog,
+    brief_games,
+    games,
+    save,
+    sessions,
+    some_games,
+)
 from stonereader.prototype.pages import Page, Row, notice
 from stonereader.prototype.story import tell
 from stonereader.prototype.table import Table, walk
@@ -48,8 +55,8 @@ _RESULTS: dict[int, str] = {
 class Result:
     """A game you won or lost, and where to find it again.
 
-    That's by its seed, or in StoneReader's copy of the file it came from. A file
-    doesn't say which of your decks you played, so then the deck's number is "".
+    That's by its seed and start, or in StoneReader's copy of the file it came from.
+    A file doesn't say which of your decks you played, so then the deck is "".
     """
 
     seed: str
@@ -71,6 +78,7 @@ class GamePage(Page):
     result: Result | None = None
     file: Path | None = None
     is_counted: bool = False
+    is_unreadable: bool = False
 
 
 # You can log in, which lists your decks, without playing a game.
@@ -99,18 +107,29 @@ def save_logs(logs_dir: Path, saved_dir: Path) -> list[Page]:
     return [notice(text) for text in problems]
 
 
-def load_games(
-    saved_dir: Path, cards: Cards, only: set[str] | None = None
-) -> Iterator[GamePage]:
-    """Yield every saved game, newest first, or only those with some seeds."""
-    for log in games(saved_dir, only):
+def load_games(saved_dir: Path, cards: Cards) -> Iterator[GamePage]:
+    """Yield every saved game, newest first."""
+    for log in games(saved_dir):
         yield _read_or_explain(log, cards)
 
 
-def load_results(saved_dir: Path, cards: Cards) -> list[Result]:
-    """Return each Ranked or Casual game you won or lost with your decks, newest first."""
-    results = []
-    for log in deck_games(saved_dir):
+def load_some(
+    saved_dir: Path, cards: Cards, results: Iterable[Result]
+) -> Iterator[GamePage]:
+    """Yield the saved games with these results, newest first."""
+    for log in some_games(saved_dir, ((each.seed, each.started) for each in results)):
+        yield _read_or_explain(log, cards)
+
+
+def load_results(saved_dir: Path, cards: Cards) -> tuple[list[Result], set[str]]:
+    """Return each Ranked or Casual game you won or lost with your decks.
+
+    And the seeds of the games you watched, which never count.
+    """
+    results, watched = [], set()
+    for log in brief_games(saved_dir):
+        if log.watched:
+            watched.add(log.seed)
         if log.deck is None or log.game_type not in _COUNTED:
             continue
         try:
@@ -123,7 +142,7 @@ def load_results(saved_dir: Path, cards: Cards) -> list[Result]:
             continue
         if result := _result(log, table):
             results.append(result)
-    return results
+    return results, watched
 
 
 def _result(log: GameLog, table: Table) -> Result | None:

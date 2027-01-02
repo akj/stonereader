@@ -10,7 +10,9 @@ import re
 import shutil
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event, current_thread, main_thread
 
 import pytest
 import wx
@@ -327,7 +329,8 @@ def test_a_game_known_to_be_watched_only_after_a_restart_is_marked(
     [game] = play(tmp_path, later, decks="", session="2026_01_03_03_27_30")
 
     assert game.title.startswith("Watched, Won against Death Knight, Warrior, ")
-    assert load_results(tmp_path / "saved", CARDS) == []
+    results, _watched = load_results(tmp_path / "saved", CARDS)
+    assert results == []
 
 
 def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:
@@ -336,6 +339,36 @@ def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:
 
     assert save_logs(tmp_path, tmp_path / "saved") == []
     assert list(load_games(tmp_path / "saved", CARDS)) == games
+
+
+def test_a_game_can_be_saved_while_another_thread_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    play(tmp_path, WIN[: len(WIN) // 2])
+    [session] = tmp_path.glob("Hearthstone_*")
+    (session / "Power.log").write_text(WIN, encoding="utf-8")
+    reading, games = Event(), []
+    read, compress = Path.read_bytes, gzip.compress
+
+    def slowly(path: Path) -> bytes:
+        if current_thread() is main_thread():
+            return read(path)
+        with path.open("rb") as file:
+            reading.set()
+            time.sleep(0.3)
+            return file.read()
+
+    def start_reading(log: bytes, compresslevel: int) -> bytes:
+        # Saving has read the copy by now, and is about to replace it.
+        games.append(another.submit(list, load_games(tmp_path / "saved", CARDS)))
+        reading.wait(10)
+        return compress(log, compresslevel)
+
+    monkeypatch.setattr(Path, "read_bytes", slowly)
+    monkeypatch.setattr(gzip, "compress", start_reading)
+    with ThreadPoolExecutor(1) as another:
+        assert save_logs(tmp_path, tmp_path / "saved") == []
+        assert [len(each.result()) for each in games] == [1]
 
 
 def test_a_game_saved_too_early_is_saved_again(tmp_path: Path) -> None:
@@ -407,7 +440,7 @@ def test_a_game_that_lost_whose_cards_are_whose_is_unreadable(tmp_path: Path) ->
     damaged = owner.sub("", lost) + owner.sub("", WIN[shown:], count=1)
 
     titles = [game.title for game in play(tmp_path, REWIND + damaged)]
-    results = load_results(tmp_path / "saved", CARDS)
+    results, _watched = load_results(tmp_path / "saved", CARDS)
 
     assert titles[0] == "Unreadable game, January 3, 2:27 AM"
     assert titles[1].startswith("Won against Rogue")
