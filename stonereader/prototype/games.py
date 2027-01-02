@@ -15,7 +15,7 @@ from hslog.export import FriendlyPlayerExporter
 
 from stonereader.prototype import battlegrounds
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.logs import GameLog, games, sessions
+from stonereader.prototype.logs import GameLog, games, save, sessions
 from stonereader.prototype.story import Row, tell
 from stonereader.prototype.table import Table
 from stonereader.prototype.wording import count
@@ -54,14 +54,32 @@ class Game:
     rows: list[Row]
 
 
-def load_games(logs_dir: Path, cards: Cards) -> Iterator[Game]:
-    """Yield every game Hearthstone still has a log for, newest first."""
-    for session in sessions(logs_dir):
-        try:
-            for log in games(session):
-                yield _read_or_explain(log, cards)
-        except Exception:  # One broken session must not hide the others.
-            logger.exception("could not read %s", session)
+def save_games(logs_dir: Path, saved_dir: Path) -> list[Game]:
+    """Save every game Hearthstone still has a log for.
+
+    What couldn't be saved comes back as games to list, so it isn't lost quietly.
+    """
+    problems: list[str] = []
+    try:
+        found = sessions(logs_dir)
+    except OSError as exc:
+        logger.exception("could not look in %s", logs_dir)
+        found = []
+        problems.append(f"StoneReader could not look for new games: {exc}")
+    for session in found:
+        for name in ("Power.log", "Decks.log"):
+            try:
+                save(session / name, saved_dir / session.name / f"{name}.gz")
+            except OSError as exc:
+                logger.exception("could not save %s from %s", name, session)
+                problems.append(f"StoneReader could not save {session.name}: {exc}")
+    return [Game(text, [Row(text, text)]) for text in problems]
+
+
+def load_games(saved_dir: Path, cards: Cards) -> Iterator[Game]:
+    """Yield every saved game, newest first."""
+    for log in games(saved_dir):
+        yield _read_or_explain(log, cards)
 
 
 def _read_or_explain(log: GameLog, cards: Cards) -> Game:
@@ -81,7 +99,7 @@ def read_game(log: GameLog, cards: Cards) -> Game:
         text = "Battlegrounds Duos replays aren't readable yet."
         return Game(f"Battlegrounds Duos, {when}", [Row(text, text)])
     if not log.trees:
-        raise ValueError("its first line in the log is garbled")
+        raise ValueError("its log can't be read")
     table = Table(cards, _me(log))
     if log.game_type in _BATTLEGROUNDS:
         rows = battlegrounds.tell(log.trees, table)

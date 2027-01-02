@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import re
+import shutil
 import time
 import urllib.request
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 import wx
 
 from stonereader.prototype.cards import Cards, load_cards
-from stonereader.prototype.games import Game, load_games
+from stonereader.prototype.games import Game, load_games, save_games
 from stonereader.prototype.story import Row
 from stonereader.prototype.window import GameFrame
 
@@ -33,12 +34,15 @@ I 02:26:58.8213425 ### Odyn Warrior
 """
 
 
-def play(logs: Path, log: str) -> list[Game]:
-    session = logs / "Hearthstone_2026_01_02_21_00_00"
-    session.mkdir(parents=True)
-    (session / "Power.log").write_text(log, encoding="utf-8")
-    (session / "Decks.log").write_text(DECKS, encoding="utf-8")
-    return list(load_games(logs, CARDS))
+def play(
+    logs: Path, log: str, decks: str = DECKS, session: str = "2026_01_02_21_00_00"
+) -> list[Game]:
+    folder = logs / f"Hearthstone_{session}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Power.log").write_text(log, encoding="utf-8")
+    (folder / "Decks.log").write_text(decks, encoding="utf-8")
+    assert save_games(logs, logs / "saved") == []
+    return list(load_games(logs / "saved", CARDS))
 
 
 def test_games_are_listed_newest_first_with_their_decks(tmp_path: Path) -> None:
@@ -46,8 +50,7 @@ def test_games_are_listed_newest_first_with_their_decks(tmp_path: Path) -> None:
     assert [game.title for game in play(tmp_path, REWIND + WIN)] == [
         "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
         "January 3, 2:27 AM",
-        "Won against Rogue, Giants Druid, 7 turns, Ranked Wild, "
-        "January 2, 9:26 PM",
+        "Won against Rogue, Giants Druid, 7 turns, Ranked Wild, January 2, 9:26 PM",
     ]
 
 
@@ -63,7 +66,9 @@ def test_a_game_reads_as_plays_with_what_they_caused(tmp_path: Path) -> None:
         "Nightmare Lord Xavius, The Ceaseless Expanse, Sir Finley, Sea Guide and "
         "Sphere of Sapience shuffled into your deck",
     ]
-    turn = next(n for n, text in enumerate(texts) if text.startswith("Opponent's turn 5"))
+    turn = next(
+        n for n, text in enumerate(texts) if text.startswith("Opponent's turn 5")
+    )
     assert texts[turn : turn + 15] == [
         "Opponent's turn 5, 5 mana. You have 29 health, opponent has 40 health",
         "Opponent played Terror Run",
@@ -212,6 +217,96 @@ def test_a_reconnect_continues_the_same_game(tmp_path: Path) -> None:
     assert texts[-1] == "You won"
 
 
+def test_a_reconnect_after_a_restart_continues_the_same_game(tmp_path: Path) -> None:
+    opening = WIN[: WIN.index("BLOCK_START BlockType=PLAY")].rpartition("\n")[0]
+
+    play(tmp_path, opening)
+    later = WIN.replace("D 02:", "D 03:")
+    [game] = play(tmp_path, later, decks="", session="2026_01_03_03_27_30")
+
+    assert game.title == (
+        "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
+        "January 3, 2:27 AM"
+    )
+
+
+def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:
+    games = play(tmp_path, REWIND + WIN)
+    shutil.rmtree(tmp_path / "Hearthstone_2026_01_02_21_00_00")
+
+    assert save_games(tmp_path, tmp_path / "saved") == []
+    assert list(load_games(tmp_path / "saved", CARDS)) == games
+
+
+def test_a_game_saved_too_early_is_saved_again(tmp_path: Path) -> None:
+    [playing] = play(tmp_path, WIN[: len(WIN) // 2])
+    [played] = play(tmp_path, WIN)
+
+    assert playing.title.startswith("Unfinished against Death Knight")
+    assert played.title.startswith("Won against Death Knight")
+
+
+def test_a_log_that_lost_games_leaves_the_saved_ones_and_says_so(
+    tmp_path: Path,
+) -> None:
+    games = play(tmp_path, REWIND + WIN)
+    log = tmp_path / "Hearthstone_2026_01_02_21_00_00" / "Power.log"
+    # It has grown past the copy since.
+    log.write_text(WIN + WIN + WIN, encoding="utf-8")
+
+    [problem] = save_games(tmp_path, tmp_path / "saved")
+
+    assert problem.title == (
+        "StoneReader could not save Hearthstone_2026_01_02_21_00_00: "
+        "Hearthstone's Power.log no longer has all that was saved"
+    )
+    assert list(load_games(tmp_path / "saved", CARDS)) == games
+
+
+def test_a_damaged_copy_is_mended_while_hearthstone_has_the_log(
+    tmp_path: Path,
+) -> None:
+    games = play(tmp_path, WIN)
+    session = "Hearthstone_2026_01_02_21_00_00"
+    copy = tmp_path / "saved" / session / "Power.log.gz"
+    damaged = copy.read_bytes()[:1000]
+    copy.write_bytes(damaged)
+    [broken] = load_games(tmp_path / "saved", CARDS)
+
+    assert broken.title == "Unreadable game, January 2, 9:00 PM"
+    assert play(tmp_path, WIN) == games
+    # Some of it might still be rescued, if the log had less.
+    assert [p.read_bytes() for p in copy.parent.glob("*.damaged")] == [damaged]
+
+
+def test_logs_that_cannot_be_opened_say_so(tmp_path: Path) -> None:
+    in_the_way = tmp_path / "Logs"
+    in_the_way.write_text("not a folder", encoding="utf-8")
+
+    [problem] = save_games(in_the_way, tmp_path / "saved")
+
+    assert problem.title.startswith("StoneReader could not look for new games: ")
+
+
+def test_a_damaged_game_does_not_hide_older_ones(tmp_path: Path) -> None:
+    # Cut off as the mulligan is dealt, with both names and one of its cards gone.
+    dealt = WIN[: WIN.index("  Entities[3]=")].rpartition("\n")[0]
+    damaged = re.sub(r".*(PlayerName=|FULL_ENTITY .*ID=58 ).*\n", "", dealt)
+
+    games = play(tmp_path, f"{REWIND}{damaged}\n")
+
+    assert len(games) == 2
+    assert games[1].title.startswith("Won against Rogue, Giants Druid")
+
+
+def test_a_game_cut_short_stays_apart_from_the_next(tmp_path: Path) -> None:
+    start = WIN.partition("\n")[0].replace("D 02:27:", "D 02:20:")
+
+    [won, _cut_short] = play(tmp_path, f"{start}\n{WIN}")
+
+    assert won.title.endswith("January 3, 2:27 AM")
+
+
 class _Response(io.BytesIO):
     headers: dict[str, str] = {}
 
@@ -234,6 +329,42 @@ def test_old_card_names_survive_a_failed_download(
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
 
     assert load_cards(cache).name("A") == "Wisp"
+
+
+def test_a_card_file_in_use_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cards.json"
+    cache.write_text('[{"id": "A", "name": "Wisp"}]', encoding="utf-8")
+    monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *_args, **_kwargs: _Response(b"[]")
+    )
+
+    def in_use(_path: Path) -> bytes:
+        raise PermissionError
+
+    with monkeypatch.context() as context:
+        context.setattr(Path, "read_bytes", in_use)
+        load_cards(cache)
+
+    assert load_cards(cache).name("A") == "Wisp"
+
+
+def test_cards_dropped_from_the_data_keep_their_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cards.json"
+    cache.write_text(
+        '[{"id": "A", "name": "Wisp"}, {"id": "B", "name": "Before"}]', encoding="utf-8"
+    )
+    monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
+    answer = _Response(b'[{"id": "B", "name": "After"}]')
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: answer)
+
+    cards = load_cards(cache)
+
+    assert (cards.name("A"), cards.name("B")) == ("Wisp", "After")
 
 
 def test_page_keys_move_by_turn_and_details_follow() -> None:

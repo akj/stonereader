@@ -14,6 +14,7 @@ from typing import Any
 from hearthstone.enums import GameTag, Zone
 
 from stonereader.models.card import CARD_CLASS_NAMES, card_text
+from stonereader.prototype.files import write
 
 logger = logging.getLogger(__name__)
 
@@ -101,10 +102,23 @@ def load_cards(path: Path = CACHE_PATH) -> Cards:
         except Exception as exc:  # A dropped connection has many names.
             logger.warning("could not download card data: %s", exc)
     try:
-        return Cards(json.loads(path.read_bytes()))
-    except (OSError, ValueError) as exc:
+        return Cards(_cached(path))
+    except OSError as exc:
         logger.warning("no card data: %s", exc)
         return Cards([])
+
+
+def _cached(path: Path) -> list[dict[str, Any]]:
+    try:
+        cards = json.loads(path.read_bytes())
+        # Keep whatever is still a card, if the file was ever damaged.
+        return [
+            card
+            for card in cards
+            if isinstance(card, dict) and isinstance(card.get("id"), str)
+        ]
+    except (FileNotFoundError, TypeError, ValueError):
+        return []
 
 
 def _download(path: Path) -> None:
@@ -113,8 +127,6 @@ def _download(path: Path) -> None:
         body = response.read()
         if response.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
-    json.loads(body)  # A truncated file must not replace a good one.
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_suffix(".partial")
-    partial.write_bytes(body)
-    partial.replace(path)
+    # Cards leave the data over time, but saved games still have them.
+    cards = {card["id"]: card for card in [*_cached(path), *json.loads(body)]}
+    write(path, json.dumps([*cards.values()]).encode())

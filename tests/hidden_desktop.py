@@ -1,0 +1,230 @@
+"""Runs the real app on a desktop nobody sees, and drives it with the keyboard.
+
+On your own desktop a window test takes focus, and your screen reader reads it
+aloud. Here the app is an ordinary process of its own, and the test hears each
+focus change that a screen reader would.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+from ctypes import wintypes
+from multiprocessing import get_context
+from uuid import uuid4
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# Windows' own numbers for keys. wx has others.
+ENTER, ESCAPE, F5 = 0x0D, 0x1B, 0x74
+
+_GENERIC_ALL = 0x10000000
+_CREATE_UNICODE_ENVIRONMENT = 0x400
+_EVENT_OBJECT_FOCUS = 0x8005
+_WM_CLOSE, _WM_KEYDOWN, _WM_KEYUP = 0x10, 0x100, 0x101
+_LB_GETTEXT, _LB_GETTEXTLEN = 0x189, 0x18A
+_QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
+
+_WinEvent = ctypes.WINFUNCTYPE(
+    None,
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.HWND,
+    wintypes.LONG,
+    wintypes.LONG,
+    wintypes.DWORD,
+    wintypes.DWORD,
+)
+_EnumWindows = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+class _StartupInfo(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("numbers", wintypes.DWORD * 8),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("handles", wintypes.HANDLE * 4),
+    ]
+
+
+class _ProcessInfo(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
+_user32.CreateDesktopW.restype = wintypes.HANDLE
+_user32.SetThreadDesktop.argtypes = [wintypes.HANDLE]
+_user32.EnumDesktopWindows.argtypes = [wintypes.HANDLE, _EnumWindows, wintypes.LPARAM]
+_user32.SetWinEventHook.argtypes = [
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.HMODULE,
+    _WinEvent,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+]
+_user32.SetWinEventHook.restype = wintypes.HANDLE
+_user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+_user32.SendMessageW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPVOID,
+]
+_user32.SendMessageW.restype = ctypes.c_ssize_t
+_user32.PostMessageW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+]
+_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+class App:
+    """The running app, as its keyboard and its focus changes."""
+
+    def __init__(self) -> None:
+        self.heard: list[str] = []
+        self._focus = wintypes.HWND()
+
+    def press(self, key: int) -> None:
+        """Press a key where the focus is. ``heard`` starts over."""
+        self.heard.clear()
+        # The app would otherwise see whatever is held down on the real keyboard,
+        # and would again if this let go of its input.
+        app, driver = _thread_of(self._focus), _kernel32.GetCurrentThreadId()
+        _check(_user32.AttachThreadInput(driver, app, True))
+        _check(_user32.SetKeyboardState(ctypes.create_string_buffer(256)))
+        _user32.PostMessageW(self._focus, _WM_KEYDOWN, key, 1)
+        _user32.PostMessageW(self._focus, _WM_KEYUP, key, 0xC0000001)
+
+    def wait_for(self, start: str, seconds: float = 15) -> str:
+        """Return the first thing heard that starts this way, once it's heard."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            self._pump()
+            for text in self.heard:
+                if text.startswith(start):
+                    return text
+        raise AssertionError(f"never heard {start!r}, only {self.heard}")
+
+    def _pump(self) -> None:
+        message = wintypes.MSG()
+        _user32.MsgWaitForMultipleObjects(0, None, False, 100, _QS_ALLINPUT)
+        while _user32.PeekMessageW(ctypes.byref(message), None, 0, 0, _PM_REMOVE):
+            _user32.DispatchMessageW(ctypes.byref(message))
+
+    def _focused(
+        self,
+        _hook: int,
+        _event: int,
+        window: int,
+        _object: int,
+        child: int,
+        _thread: int,
+        _time: int,
+    ) -> None:
+        self._focus = wintypes.HWND(window)
+        self.heard.append(_text(self._focus, child))
+
+
+def drive[T](args: list[str], env: dict[str, str], script: Callable[[App], T]) -> T:
+    """Run Python with ``args`` on its own desktop while ``script`` drives it."""
+    # Only a thread that never had a window can move to another desktop, and wx
+    # gives every thread one. So the script must be importable by a new process.
+    with ProcessPoolExecutor(1, get_context("spawn")) as driver:
+        return driver.submit(_drive, args, env, script).result()
+
+
+def _drive[T](args: list[str], env: dict[str, str], script: Callable[[App], T]) -> T:
+    name = f"stonereader-{uuid4()}"
+    desktop = wintypes.HANDLE(
+        _user32.CreateDesktopW(name, None, None, 0, _GENERIC_ALL, None)
+    )
+    _check(desktop)
+    _check(_user32.SetThreadDesktop(desktop))
+    app = App()
+    # Windows calls this for as long as the hook is set, so it needs a name.
+    heard = _WinEvent(app._focused)
+    hook = _user32.SetWinEventHook(
+        _EVENT_OBJECT_FOCUS, _EVENT_OBJECT_FOCUS, None, heard, 0, 0, 0
+    )
+    _check(hook)
+    process = _start(name, args, env)
+    try:
+        return script(app)
+    finally:
+        close = _EnumWindows(
+            lambda window, _: _user32.PostMessageW(window, _WM_CLOSE, 0, 0) or 1
+        )
+        _user32.EnumDesktopWindows(desktop, close, 0)
+        if _kernel32.WaitForSingleObject(process.hProcess, 5000):
+            _kernel32.TerminateProcess(process.hProcess, 1)
+        _user32.UnhookWinEvent(hook)
+        _kernel32.CloseHandle(process.hProcess)
+        _kernel32.CloseHandle(process.hThread)
+
+
+def _start(desktop: str, args: list[str], env: dict[str, str]) -> _ProcessInfo:
+    startup = _StartupInfo(cb=ctypes.sizeof(_StartupInfo), lpDesktop=desktop)
+    process = _ProcessInfo()
+    # Windows wants each name once, whatever its case. The last one counts.
+    env = {name.upper(): value for name, value in env.items()}
+    block = "".join(f"{name}={value}\0" for name, value in sorted(env.items())) + "\0"
+    _check(
+        _kernel32.CreateProcessW(
+            None,
+            ctypes.create_unicode_buffer(
+                subprocess.list2cmdline([sys.executable, *args])
+            ),
+            None,
+            None,
+            False,
+            _CREATE_UNICODE_ENVIRONMENT,
+            ctypes.create_unicode_buffer(block),
+            None,
+            ctypes.byref(startup),
+            ctypes.byref(process),
+        )
+    )
+    return process
+
+
+def _text(window: wintypes.HWND, child: int) -> str:
+    """Return a list's item, or what any other window says it is."""
+    kind, text = (ctypes.create_unicode_buffer(1000) for _ in range(2))
+    _user32.GetClassNameW(window, kind, len(kind))
+    if child > 0 and kind.value == "ListBox":
+        length = _user32.SendMessageW(window, _LB_GETTEXTLEN, child - 1, None)
+        # The row can change before it's copied, and nothing limits the copy.
+        text = ctypes.create_unicode_buffer(max(length, 0) + 10_000)
+        _user32.SendMessageW(window, _LB_GETTEXT, child - 1, text)
+    else:
+        _user32.GetWindowTextW(window, text, len(text))
+    return text.value
+
+
+def _thread_of(window: wintypes.HWND) -> int:
+    return _user32.GetWindowThreadProcessId(window, None)
+
+
+def _check(result: object) -> None:
+    if not result:
+        raise ctypes.WinError(ctypes.get_last_error())
