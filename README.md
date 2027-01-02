@@ -72,9 +72,10 @@ doesn't include, download or save any. Finding them takes about ten seconds the
 first time, and again after each Hearthstone update. After that the list opens
 straight away.
 
-Nearly all minions and hero cards you can put in a deck have sounds. Most spells,
-weapons, and Battlegrounds heroes and minions have none under their own name, so
-for those StoneReader says it found none.
+Nearly all minions and hero cards you can put in a deck have sounds. StoneReader
+goes by the names of the sound files, which for some cards say nothing about whose
+they are. That's so for most spells, weapons, and Battlegrounds heroes and minions,
+and for about 190 minions you can put in a deck. For those it says it found none.
 
 ### Saved games
 
