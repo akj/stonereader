@@ -26,6 +26,10 @@ WIN, REWIND, BATTLEGROUNDS = (
     gzip.decompress((FIXTURES / f"{name}.log.gz").read_bytes()).decode()
     for name in ("ranked_win", "ranked_rewind", "battlegrounds")
 )
+HALF = WIN[: WIN.rindex("\n", 0, len(WIN) // 2) + 1]
+EARLIER = WIN.replace("D 02:", "D 01:").replace(
+    "GAME_SEED value=17", "GAME_SEED value=18"
+)
 DATA = json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8"))
 DATA += [{"id": "X1", "name": "From the Depths", "cost": 3, "collectible": True}]
 DATA += [{"id": "X2", "name": "Blacksmithing Hammer", "cost": 4, "collectible": True}]
@@ -120,12 +124,18 @@ def test_a_card_the_opponent_took_is_gone_once_they_show_it(tmp_path: Path) -> N
     taken = (
         f"\n{stamp} TAG_CHANGE Entity=4 tag=CONTROLLER value=2 "
         f"\n{stamp} TAG_CHANGE Entity=4 tag=ZONE value=HAND "
+    )
+    shown = (
         f"\n{stamp} SHOW_ENTITY - Updating Entity=4 CardID={control}"
         f"\n{stamp}     tag=ZONE value=PLAY\n"
     )
+    for folder in ("taken", "shown"):
+        (tmp_path / folder).mkdir()
 
-    said = during(tmp_path, before + taken, deck_left)
+    hand = _hand(tmp_path / "taken", before + taken)
+    said = during(tmp_path / "shown", before + taken + shown, deck_left)
 
+    assert "Taken from you this turn" in [row.text for row in hand.rows]
     assert said.startswith("21 cards left: ")
     assert ", Crowd Control, " in said
 
@@ -214,19 +224,20 @@ def test_a_game_cut_off_before_the_last_login_is_over(tmp_path: Path) -> None:
     assert " cards left: " in ask(deck_left, tmp_path, CARDS)
 
 
-HALF = WIN[: WIN.rindex("\n", 0, len(WIN) // 2) + 1]
-EARLIER = WIN.replace("D 02:", "D 01:").replace(
-    "GAME_SEED value=17", "GAME_SEED value=18"
-)
-
-
 def _filler(megabytes: int) -> str:
     line = "D 02:31:30.0000000 PowerTaskList.DebugPrintPower() - \n"
     return line * (megabytes * 1_000_000 // len(line))
 
 
-def test_a_long_evening_is_not_read_again_for_each_answer(tmp_path: Path) -> None:
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_long_evening_is_not_read_again_for_each_answer(
+    tmp_path: Path, restarted: bool
+) -> None:
     answer = during(tmp_path, _filler(64) + EARLIER + HALF, deck_left)
+    if restarted:
+        login = tmp_path / f"Hearthstone_{datetime.now():%Y_%m_%d}_03_00_00"
+        login.mkdir()
+        (login / "Power.log").write_text(HALF.replace("D 02:", "D 03:"))
     tracemalloc.start()
 
     assert ask(deck_left, tmp_path, CARDS) == answer
@@ -238,17 +249,23 @@ def test_a_long_evening_is_not_read_again_for_each_answer(tmp_path: Path) -> Non
 
 
 def test_every_reconnect_is_followed_back_to_the_start(tmp_path: Path) -> None:
-    # A reconnect only lists where everything is by now, such as a card they drew.
+    # A reconnect only lists where everything is by now.
     again = WIN[: WIN.index("D 02:27:59.0277891 GameState.DebugPrintPower() - TAG_")]
-    before, drawn = again.replace("D 02:", "D 03:").split("ID=36 ")
+    again = again.replace("D 02:", "D 03:")
     line = "\nD 03:27:59.0277891 GameState.DebugPrintPower() -         tag="
     now = f"{line}TURN value=10{line}STEP value=MAIN_ACTION"
-    before = before.replace("GAME_SEED value=17", f"GAME_SEED value=17{now}")
-    again = f"{before}ID=36 {drawn.replace('value=DECK', 'value=HAND', 1)}"
+    again = again.replace("GAME_SEED value=17", f"GAME_SEED value=17{now}")
+    # They drew the first before it. The second went back in the mulligan.
+    for card in ("ID=36 ", "ID=58 "):
+        before, after = again.split(card)
+        again = before + card + after.replace("value=DECK", "value=HAND", 1)
 
     page = _hand(tmp_path, EARLIER + HALF + _filler(5) + again + again)
 
-    assert page.rows[1].text == "Held since turn 2"
+    assert [row.text for row in page.rows[1:]] == [
+        "Held since turn 2",
+        "Held since you reconnected, or before",
+    ]
 
 
 def test_the_deck_is_known_after_hearthstone_was_open_for_a_day(tmp_path: Path) -> None:
@@ -339,7 +356,7 @@ def test_a_key_another_program_has_is_told_once_and_listed(
 ) -> None:
     frame, said, in_game = wx.Frame(None), [], [True]
     monkeypatch.setattr("stonereader.prototype.keys._user32", _Windows(taken="L"))
-    keys = [Key("L", "the deck", str), Key("P", "the plays", str)]
+    keys = [Key("L", "the deck", str), Key("P", "their hand", str)]
     held = GameKeys(frame, keys, said.append, lambda _page: True, lambda: in_game[0])
 
     for now in (True, False, True):
@@ -349,6 +366,6 @@ def test_a_key_another_program_has_is_told_once_and_listed(
     assert said == ["Another program has Control Shift L"]
     assert [row.text for row in held.page().rows] == [
         "Control+Shift+L: the deck. Another program has this key",
-        "Control+Shift+P: the plays",
+        "Control+Shift+P: their hand",
     ]
     frame.Destroy()

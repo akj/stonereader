@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 
 _SESSION = "Hearthstone_%Y_%m_%d_%H_%M_%S"
 _GAME_STARTS = re.compile(rb"D (\S+) GameState\.DebugPrintPower\(\) - +CREATE_GAME")
-_SEED = re.compile(rb"tag=GAME_SEED value=(\d+)")
+# With what follows it, so that one cut short is no seed at all.
+_SEED = re.compile(rb"tag=GAME_SEED value=(\d+)\s")
 # A deck is listed when you log in, edit it or queue with it.
 _DECK = re.compile(
     r"^I (\S+) (Finding Game With Deck:\s*^I \S+ )?### (.+?)\s*"
@@ -142,16 +143,16 @@ def games(folder: Path) -> Iterator[GameLog]:
 
 def current(logs_dir: Path) -> GameLog | None:
     """Return the last game in the newest session, over or not."""
-    newest = sessions(logs_dir)[:1]
-    stretches = chain.from_iterable(_stretches(each, whole=False) for each in newest)
-    last = next(stretches, None)
+    found = sessions(logs_dir)
+    newest = chain.from_iterable(_stretches(each, whole=False) for each in found[:1])
+    older = chain.from_iterable(_stretches(each, whole=False) for each in found[1:])
+    last = next(newest, None)
     if last is None:
         return None
     if last.deck is not None:
         return _read([last])  # It was queued just before, so it's all here.
     # It may have begun in the session before, if Hearthstone had to restart.
-    older = chain.from_iterable(map(_stretches, sessions(logs_dir)[1:]))
-    before = takewhile(lambda each: each.seed == last.seed, chain(stretches, older))
+    before = takewhile(lambda each: each.seed == last.seed, chain(newest, older))
     return _read([last, *before][::-1])
 
 

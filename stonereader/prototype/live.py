@@ -197,6 +197,7 @@ def follow(log: GameLog, cards: Cards) -> LiveGame:
                     # Even if it's the opponent who shows it, having taken it.
                     game.started[number] = card.card_id
                 if table.mine(card) or card.zone != Zone.HAND:
+                    game.arrived.pop(number, None)
                     continue
                 if resending:
                     known = Arrival("held since you reconnected, or before")
@@ -211,6 +212,8 @@ def _arrive(game: LiveGame, number: int, zone: int, was_mine: bool) -> None:
     step = game.table.game.tag(GameTag.STEP)
     if step > Step.BEGIN_MULLIGAN:
         hows: dict[int, str] = {Zone.DECK: "drawn", Zone.PLAY: "returned"}
+        # A card from your deck can change hands before it moves.
+        was_mine = was_mine or (zone == Zone.DECK and number in game.started)
         how = "taken from you" if was_mine else hows.get(zone, "added")
         arrival = Arrival(how, game.table.game.tag(GameTag.TURN))
     elif zone != Zone.DECK:
