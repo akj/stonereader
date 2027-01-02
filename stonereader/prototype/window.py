@@ -23,10 +23,11 @@ from pathlib import Path
 import wx
 
 from stonereader.prototype import sounds
-from stonereader.prototype.cards import CLASSES, COSTS, Cards
-from stonereader.prototype.decks import DeckPage, kept_page
+from stonereader.prototype.cards import CLASSES, COSTS, Cards, Search
+from stonereader.prototype.decks import DeckPage, copied_page, kept_page
 from stonereader.prototype.games import GamePage, Result
-from stonereader.prototype.kept import Kept
+from stonereader.prototype.kept import Kept, find_deck
+from stonereader.prototype.logs import Deck
 from stonereader.prototype.pages import Card, Page, Row, notice
 from stonereader.prototype.records import Records
 from stonereader.prototype.replays import KINDS, Replays
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 _user32 = ctypes.WinDLL("user32")
 _TITLE = "StoneReader"
+NOT_READY = "StoneReader isn't ready yet"
 _MARGIN = 8
 _BUSY = "Another program is using the clipboard. Try again."
 _SOUNDS = "Card &sounds\tCtrl+L"
@@ -282,9 +284,7 @@ class _Pages(_Choices):
         return self._pages[row] if row < len(self._pages) else None
 
     def go_to(self, page: Page) -> None:
-        """Show this tab with one page selected, adding it if it's new."""
-        if page not in self._pages:
-            self.add(page)
+        """Show this tab with one of its pages selected."""
         # First, or the focus would pass through another row on the way.
         self.list.select(self._pages.index(page))
         if isinstance(self._back, wx.Notebook):
@@ -371,6 +371,13 @@ class _Search(wx.Panel):
         if cards:
             self._waiting = "", "", ""
 
+    def start(self, search: Search) -> None:
+        """Search for some words, and select them so that typing replaces them."""
+        self._cards = search.cards
+        self.words.ChangeValue(search.words)
+        self.words.SelectAll()
+        self._look_up()
+
     def give_up(self) -> None:
         """Stop waiting for cards that couldn't be loaded."""
         if self._cards is None:
@@ -420,12 +427,14 @@ class MainFrame(wx.Frame):
         self, load: Callable[[], Library], settings: Callable[[], None]
     ) -> None:
         super().__init__(None, title=_TITLE, size=wx.Size(900, 600))
-        # What the last load found, for the keys that work during a game.
+        # What the last load found, for the keys that work in other programs.
         self.library: Library | None = None
         self._load = load
         self._loading = 0
         self._one_load = threading.Lock()
-        self._over_game: PageFrame | None = None
+        # What a hotkey opened last, and the window you were in before.
+        self._in_front: wx.Frame | None = None
+        self._came_from = 0
         # As it's in the Decks tab, where it goes when your record changes.
         self._all_decks = Page("All decks", [])
         self._tabs = wx.Notebook(self)
@@ -470,24 +479,49 @@ class MainFrame(wx.Frame):
 
         _add_menu(self, "&Help", (title, show))
 
-    def show_over_game(self, page: Page) -> bool:
-        """Open a page in front of the game, which closing it goes back to.
+    def look_up(self) -> str | Page | Search:
+        """Return the card or deck you copied, or an empty search for anything else."""
+        if self.library is None:
+            return NOT_READY
+        text = _copied()
+        if text is None:
+            return _BUSY
+        if deck := find_deck(text):
+            return copied_page(deck, self.library.kept, self.library.cards)
+        return Search(self.library.cards, self.library.cards.named(text))
 
-        Return whether Windows let it come to the front.
+    def show_in_front(self, what: Page | Search) -> bool:
+        """Open something in front of where you are, which closing it goes back to.
+
+        It replaces what this opened before. Return whether Windows let it come to
+        the front.
         """
-        game = _user32.GetForegroundWindow()
-        if self._over_game:
-            self._over_game.Destroy()  # It's from earlier in the game.
-        frame = self._over_game = PageFrame(self, page, "&Cards")
+        before, now = self._in_front, _user32.GetForegroundWindow()
+        # From what it opened before, you still go back to the same place.
+        if not _is_from(before, now):
+            self._came_from = now
+        frame = self._in_front = self._frame_for(what)
 
         def on_close(event: wx.CloseEvent) -> None:
             event.Skip()
             if frame.IsActive():
-                _go_to(game)
+                _go_to(self._came_from)
 
         frame.Bind(wx.EVT_CLOSE, on_close)
         frame.Show()
-        return _go_to(frame.GetHandle())
+        is_in_front = _go_to(frame.GetHandle())
+        if before:
+            before.Destroy()
+        return is_in_front
+
+    def _frame_for(self, what: Page | Search) -> wx.Frame:
+        match what:
+            case Search():
+                return _SearchFrame(self, what)
+            case DeckPage(deck=deck, is_kept=False):
+                return PageFrame(self, what, "&Cards", lambda: bool(self._keep(deck)))
+            case _:
+                return PageFrame(self, what, "&Cards")
 
     def refresh(self) -> None:
         """Load again, unless the first game isn't here yet. Then nothing is old."""
@@ -533,23 +567,29 @@ class MainFrame(wx.Frame):
             _say(_BUSY)
 
     def _paste_code(self) -> None:
-        if self.library is None or self.decks.is_waiting:
-            _say("Your decks are still loading.")
-            return
         text = _copied()
         if text is None:
             _say(_BUSY)
-            return
+        elif deck := find_deck(text):
+            if page := self._keep(deck):
+                self.decks.go_to(page)
+        else:
+            _say("There's no deck code on the clipboard.")
+
+    def _keep(self, deck: Deck) -> DeckPage | None:
+        """Keep a deck and list it, or say why not."""
+        if self.library is None or self.decks.is_waiting:
+            _say("Your decks are still loading.")
+            return None
         try:
-            deck = self.library.kept.add(text)
+            page = kept_page(self.library.kept.add(deck), self.library.cards)
         except Exception as exc:
             logger.exception("could not keep a deck")
             _say(f"StoneReader could not keep this deck: {exc}")
-            return
-        if deck is None:
-            _say("There's no deck code on the clipboard.")
-        else:
-            self.decks.go_to(kept_page(deck, self.library.cards))
+            return None
+        if not self.decks.has(page):
+            self.decks.add(page)
+        return page
 
     def _remove(self) -> None:
         tab = self.decks if self._tabs.GetCurrentPage() is self.decks else self.games
@@ -701,12 +741,25 @@ class MainFrame(wx.Frame):
 
 
 class PageFrame(wx.Frame):
-    """One page, such as a game: its rows above, and details below."""
+    """One page, such as a game: its rows above, and details below.
 
-    def __init__(self, parent: wx.Window | None, page: Page, label: str) -> None:
+    With ``keep``, a button does that, and then closes this if it worked.
+    """
+
+    def __init__(
+        self,
+        parent: wx.Window | None,
+        page: Page,
+        label: str,
+        keep: Callable[[], bool] | None = None,
+    ) -> None:
         super().__init__(parent, title=page.title, size=wx.Size(1000, 700))
         self._panel = wx.Panel(self)
         self.rows = _Rows(self._panel, label)
+        if keep:
+            button = wx.Button(self._panel, label="&Keep this deck")
+            button.Bind(wx.EVT_BUTTON, lambda _event: keep() and self.Close())
+            self.rows.sizer.Add(button, 0, wx.ALL, _MARGIN)
         self._panel.SetSizer(self.rows.sizer)
         # Page Up and Page Down stay out of the shortcuts, which would take
         # them from the details box too.
@@ -744,6 +797,21 @@ class PageFrame(wx.Frame):
 
     def _open_sounds(self) -> None:
         _open(_SoundsFrame(self, self.rows.cards), self._panel)
+
+
+class _SearchFrame(wx.Frame):
+    """The card search in a window of its own, so the main one stays as it is."""
+
+    def __init__(self, parent: wx.Window, search: Search) -> None:
+        super().__init__(parent, title="Look up cards", size=wx.Size(900, 600))
+        self._search = _Search(self)
+        sounds_item = _SOUNDS, self._open_sounds
+        _add_menu(self, "&Go", sounds_item, ("&Close\tEsc", self.Close))
+        self._search.start(search)
+        self._search.words.SetFocus()
+
+    def _open_sounds(self) -> None:
+        _open(_SoundsFrame(self, self._search.selected), self._search)
 
 
 class _RecordFrame(wx.Frame):
@@ -868,6 +936,14 @@ def _open(frame: wx.Frame, back: wx.Notebook | wx.Panel) -> None:
 
     frame.Bind(wx.EVT_CLOSE, on_close)
     frame.Show()
+
+
+def _is_from(window: wx.Window | None, handle: int) -> bool:
+    """Return whether a handle is this window's, or that of one opened from it."""
+    if not window:
+        return False
+    opened = window.GetChildren()
+    return window.GetHandle() == handle or any(_is_from(w, handle) for w in opened)
 
 
 def show_running() -> None:

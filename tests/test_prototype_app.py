@@ -828,6 +828,190 @@ def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) ->
     assert back == "front 777"
 
 
+# The app with a clipboard, hotkeys and a voice that are all pretend. While the file
+# "elsewhere" is there, the window in front is another program's, with the number in it.
+# Each window that should come forward is written down, and one of StoneReader's does.
+_ANYWHERE = """
+import sys
+import time
+from pathlib import Path
+from stonereader.prototype import __main__, keys, window
+from tests import fake_hotkeys, fake_sounds
+
+folder = Path(sys.argv[1])
+fake_sounds.use(folder)
+other = folder / "elsewhere"
+real, load = window._user32, __main__.load_cards
+
+def note(what, text):
+    with open(folder / what, "a") as file:
+        print(text, file=file)
+
+def slowly():
+    while (folder / "wait").exists():
+        time.sleep(0.05)
+    return load()
+
+def copied():
+    note("read.txt", "the clipboard")
+    text = (folder / "clipboard.txt").read_text(encoding="utf-8")
+    return None if text == "busy" else text
+
+class Windows:
+    def __getattr__(self, name):
+        return getattr(real, name)
+    def GetForegroundWindow(self):
+        return int(other.read_text()) if other.exists() else real.GetActiveWindow()
+    def SetForegroundWindow(self, window):
+        note("asked.txt", window)
+        if not real.IsWindow(window):
+            return other.write_text(str(window))
+        other.unlink(missing_ok=True)
+        return real.SetActiveWindow(window)
+
+keys._user32 = fake_hotkeys.Windows()
+window._user32 = Windows()
+window._copied = copied
+window._copy = None
+__main__.load_cards = slowly
+__main__.in_hearthstone = lambda: False
+__main__.speaker = lambda: lambda text: note("said.txt", text)
+__main__.main()
+"""
+_BOX = "&Look up cards by name or text, then Enter: "
+
+
+def _wait_to_go_back(folder: Path, *to: int) -> None:
+    """Wait until these windows of other programs have come forward, in this order."""
+
+    def went() -> list[int]:
+        asked = map(int, (folder / "asked.txt").read_text().split())
+        return [window for window in asked if window in (777, 888)]
+
+    _wait_until(lambda: went() == [*to])
+
+
+def _look_up_cards(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    said, clipboard = folder / "said.txt", folder / "clipboard.txt"
+    app.wait_for("Loading games")
+    app.hotkey(3)
+    _wait_until(said.exists)
+    app.stays_quiet()
+    (folder / "wait").unlink()
+    app.wait_for("Won against Death Knight")
+    clipboard.write_text("busy")
+    app.hotkey(3)
+    _wait_until(lambda: len(said.read_text().splitlines()) == 2)
+    app.stays_quiet()
+
+    clipboard.write_text(" SHIELD  block\n")
+    app.hotkey(3)
+    app.wait_for(f"{_BOX}Shield Block")
+    app.press_alt("o")
+    app.wait_for("Shield Block, 2 mana, spell.")
+    app.press(ESCAPE)
+    _wait_to_go_back(folder, 777)
+    # What you type takes the place of the name.
+    app.hotkey(3)
+    app.wait_for(f"{_BOX}Shield Block")
+    app.type("shatter")
+    app.press(ENTER)
+    app.wait_for("Shield Shatter")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("No sounds found for Shield Shatter")
+    # From there, something else takes its place, and still goes back to where you
+    # were. An empty search has nothing in its list.
+    clipboard.write_text("Shield Block is good")
+    app.hotkey(3)
+    app.wait_for(_BOX)
+    assert app.heard[-1] == _BOX
+    app.press_alt("o")
+    app.wait_for("")
+    assert app.rows() == 0
+    app.press(ESCAPE)
+    _wait_to_go_back(folder, 777, 777)
+    # Left open, it goes back to where you last pressed the key.
+    app.hotkey(3)
+    app.wait_for(_BOX)
+    (folder / "elsewhere").write_text("888")
+    app.hotkey(3)
+    app.wait_for(_BOX)
+    app.press(ESCAPE)
+    _wait_to_go_back(folder, 777, 777, 888)
+
+
+def test_a_copied_name_opens_the_search_from_any_program(tmp_path: Path) -> None:
+    for file in ("wait", "find"):
+        (tmp_path / file).touch()
+    (tmp_path / "elsewhere").write_text("777")
+    write_hearthstone(tmp_path, "CORE_EX1_606_Play")
+
+    run(tmp_path, _look_up_cards, ("-c", _ANYWHERE, str(tmp_path)))
+
+    assert (tmp_path / "said.txt").read_text().splitlines() == [
+        "StoneReader isn't ready yet",
+        "Another program is using the clipboard. Try again.",
+    ]
+    # Only when you pressed the key, and not before there was anything to look in.
+    assert len((tmp_path / "read.txt").read_text().splitlines()) == 6
+
+
+def _look_at_decks(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    kept = folder / "home" / ".stonereader" / "decks.json"
+    app.wait_for("Won against Death Knight")
+    app.press(TAB, CTRL)
+    app.wait_for("All decks, 1 win, 0 losses")
+    app.press(DOWN)
+    app.wait_for("Odyn, Wild Warrior")
+    # Closing it keeps nothing, and the main window is where you left it.
+    app.hotkey(3)
+    app.wait_for("Unknown cost, 1 card")
+    app.press(ESCAPE)
+    app.wait_for("Odyn, Wild Warrior")
+    assert not kept.exists()
+
+    (folder / "elsewhere").write_text("777")
+    app.minimize_main_window()
+    app.hotkey(3)
+    app.wait_for("Unknown cost, 1 card")
+    # Enter on a card is no answer to whether to keep it.
+    app.press(ENTER)
+    app.stays_quiet()
+    app.press(TAB)
+    app.wait_for("")
+    app.press(TAB)
+    app.wait_for("&Keep this deck")
+    app.press(ENTER)
+    _wait_to_go_back(folder, 777)
+    assert [deck["name"] for deck in json.loads(kept.read_bytes())] == ["Shared"]
+    # Now there's nothing left to ask.
+    app.hotkey(3)
+    app.wait_for("Unknown cost, 1 card")
+    app.press_alt("k")
+    app.stays_quiet()
+    app.press(ESCAPE)
+    _wait_to_go_back(folder, 777, 777)
+    assert app.main_window_is_minimized()
+
+    (folder / "elsewhere").unlink()
+    app.restore_main_window()
+    app.wait_for("Odyn, Wild Warrior")
+    app.press(DOWN)
+    app.wait_for("Shared, Wild Warrior, kept in StoneReader")
+    assert app.rows() == 3
+
+
+def test_a_copied_deck_opens_from_any_program_and_is_kept_if_you_say_so(
+    tmp_path: Path,
+) -> None:
+    code = write_deckstring([(9999, 1)], [1], FormatType.FT_WILD)
+    (tmp_path / "clipboard.txt").write_text(f"### Shared\n{code}\n")
+
+    run(tmp_path, _look_at_decks, ("-c", _ANYWHERE, str(tmp_path)))
+
+
 # The app with keys, a voice, a folder picker and sounds that are all pretend. You're in
 # Hearthstone while the file "playing" is there. What's said is written down, and so is
 # each message box.
@@ -865,6 +1049,7 @@ __main__.speaker = lambda: say
 __main__.main()
 """
 _DECK, _HAND = "the cards left in your deck", "the cards your opponent holds"
+_ALWAYS = "Control+Alt+Shift+H"
 
 
 def _open_settings(app: App) -> None:
@@ -882,14 +1067,14 @@ def _refused(folder: Path, app: App) -> str:
 
 
 def _held_in_game(folder: Path) -> str:
-    """Go to Hearthstone and back, and return the hotkeys held there."""
+    """Go to Hearthstone and back, and return the hotkeys held only there."""
     held = folder / "held.txt"
     (folder / "playing").touch()
-    _wait_until(lambda: len(held.read_text().split()) == 2)
+    _wait_until(lambda: len(held.read_text().split()) == 3)
     hotkeys = held.read_text()
     (folder / "playing").unlink()
-    _wait_until(lambda: held.read_text() == "")
-    return hotkeys
+    _wait_until(lambda: held.read_text() == _ALWAYS)
+    return "\n".join(each for each in hotkeys.split() if each != _ALWAYS)
 
 
 def _choose_hotkeys(session: Path, app: App) -> None:
@@ -947,13 +1132,14 @@ def _choose_hotkeys(session: Path, app: App) -> None:
     app.wait_for("Won against Death Knight")
     # The games stay as they are, because the folder did.
     assert "Loading games" not in app.heard
-    assert (folder / "held.txt").read_text() == ""
     assert _held_in_game(folder) == "Control+Shift+P\nControl+Alt+E"
     app.press_alt("h")
-    app.type("k")
+    app.type("h")
     app.wait_for(f"Control+Shift+P: {_DECK}")
     app.press(DOWN)
     app.wait_for(f"Control+Alt+E: {_HAND}")
+    app.press(DOWN)
+    app.wait_for("Control+Alt+Shift+H: the card or deck you copied")
 
 
 def _reset(app: App) -> None:
@@ -964,7 +1150,7 @@ def _reset(app: App) -> None:
 
 def _put_back(folder: Path, app: App) -> None:
     file = folder / "home" / ".stonereader" / "preferences.json"
-    chosen = {"deck": "Control+Shift+P", "hand": "Control+Alt+E"}
+    chosen = {"deck": "Control+Shift+P", "hand": "Control+Alt+E", "look up": _ALWAYS}
     app.wait_for("Won against Death Knight")
     assert _held_in_game(folder) == "Control+Shift+P\nControl+Alt+E"
     # Another program has yours by now, which doesn't matter while you leave it alone.

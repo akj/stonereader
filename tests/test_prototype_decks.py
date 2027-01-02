@@ -14,9 +14,10 @@ from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.decks import load_decks, load_kept
+from stonereader.prototype.decks import copied_page, load_decks, load_kept
 from stonereader.prototype.games import Result, save_logs
-from stonereader.prototype.kept import Kept
+from stonereader.prototype.kept import Kept, find_deck
+from stonereader.prototype.logs import Deck
 from stonereader.prototype.pages import Page, Row
 from stonereader.prototype.records import Records, record
 from stonereader.prototype.replays import Replays
@@ -272,10 +273,15 @@ def kept(folder: Path) -> list[str]:
     return [page.title for page in load_kept(Kept(folder), CARDS)]
 
 
-def test_a_pasted_deck_is_kept_until_you_remove_it(tmp_path: Path) -> None:
-    deck = Kept(tmp_path).add(SHARED)
+def copied(text: str) -> Deck:
+    deck = find_deck(text)
     assert deck
-    Kept(tmp_path).add(f"Try this one: {CODE}!")  # The same deck again.
+    return deck
+
+
+def test_a_deck_you_keep_stays_until_you_remove_it(tmp_path: Path) -> None:
+    deck = Kept(tmp_path).add(copied(SHARED))
+    Kept(tmp_path).add(copied(f"Try this one: {CODE}!"))  # The same deck again.
 
     [page] = load_kept(Kept(tmp_path), CARDS)
     assert page.title == "Burn Mage, Wild Mage, kept in StoneReader"
@@ -290,21 +296,38 @@ def test_a_pasted_deck_is_kept_until_you_remove_it(tmp_path: Path) -> None:
     assert kept(tmp_path) == []
 
 
-def test_a_code_without_a_name_is_named_for_when_you_pasted_it(tmp_path: Path) -> None:
-    Kept(tmp_path).add(f"###\r\n  {CODE}\r\n")
+def test_a_copied_deck_says_whether_its_kept_and_looking_keeps_nothing(
+    tmp_path: Path,
+) -> None:
+    deck = copied(SHARED)
 
-    [title] = kept(tmp_path)
-    assert title.startswith("Pasted ")
-    assert title.endswith(", Wild Mage, kept in StoneReader")
+    page = copied_page(deck, Kept(tmp_path), CARDS)
+    assert (page.title, page.is_kept) == ("Burn Mage, Wild Mage, not kept", False)
+    assert [*tmp_path.iterdir()] == []
+
+    # By the name you kept it under, whatever it's called where you copied it.
+    Kept(tmp_path).add(deck)
+    page = copied_page(copied(f"### Other\n{CODE}"), Kept(tmp_path), CARDS)
+    title = "Burn Mage, Wild Mage, kept in StoneReader"
+    assert (page.title, page.is_kept) == (title, True)
+
+    # Whatever is wrong with the kept ones, you can look at this one.
+    (tmp_path / "decks.json").write_text("damaged")
+    page = copied_page(deck, Kept(tmp_path), CARDS)
+    assert page.title == "Burn Mage, Wild Mage, not kept"
+
+
+def test_a_code_without_a_name_is_named_for_when_you_copied_it() -> None:
+    name = copied(f"###\r\n  {CODE}\r\n").name
+    assert name == f"Copied {datetime.now():%B} {datetime.now().day}"
 
 
 NO_CARDS = write_deckstring([], [1], FormatType.FT_WILD)
 
 
 @pytest.mark.parametrize("text", ["AAEhello", CODE[:-8], SHARED[:20], NO_CARDS])
-def test_a_text_without_a_whole_code_adds_nothing(tmp_path: Path, text: str) -> None:
-    assert Kept(tmp_path).add(text) is None
-    assert [*tmp_path.iterdir()] == []
+def test_a_text_without_a_whole_code_has_no_deck(text: str) -> None:
+    assert find_deck(text) is None
 
 
 def test_the_old_apps_decks_come_along_and_its_database_stays(tmp_path: Path) -> None:
@@ -328,7 +351,7 @@ def test_the_old_apps_decks_come_along_and_its_database_stays(tmp_path: Path) ->
 def test_an_old_database_without_decks_keeps_none_away(tmp_path: Path) -> None:
     sqlite3.connect(tmp_path / "stonereader.db").close()
 
-    assert Kept(tmp_path).add(SHARED)
+    Kept(tmp_path).add(copied(SHARED))
     assert kept(tmp_path) == ["Burn Mage, Wild Mage, kept in StoneReader"]
 
 
@@ -340,7 +363,7 @@ def test_a_damaged_list_of_kept_decks_says_so_and_is_left_alone(
 
     [title] = kept(tmp_path)
     with pytest.raises(ValueError):
-        Kept(tmp_path).add(CODE)
+        Kept(tmp_path).add(copied(CODE))
 
     assert title.startswith("StoneReader could not read the decks it keeps: ")
     assert (tmp_path / "decks.json").read_text(encoding="utf-8") == damaged
@@ -363,6 +386,15 @@ def test_search_finds_every_word_and_puts_the_named_card_first() -> None:
     assert [row.details for row in CARDS.search("battlegrounds")] == [
         "Dragon\n6 gold\nSpell\nBattlegrounds"
     ]
+
+
+def test_a_text_names_a_card_only_as_a_whole_however_its_spelled() -> None:
+    assert CARDS.named("\u201cFIREBALL\u201d\r\n") == "Fireball"
+    assert CARDS.named(" n\u2019zoth ") == "N'Zoth"
+    assert CARDS.named("anti decor etc") == "Anti-D\u00e9cor, E.T.C."
+    # Part of a name, a text with a name in it, a token and nothing at all.
+    for text in ("Fire", "Cast Fireball", "Fire Fly", "", "!!!"):
+        assert CARDS.named(text) == ""
 
 
 def test_filters_list_the_cheapest_first_and_leave_battlegrounds_out() -> None:

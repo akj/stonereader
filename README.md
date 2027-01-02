@@ -58,6 +58,16 @@ uv run python -m stonereader.prototype
 - Those keys cover games with a deck, not Battlegrounds. StoneReader has to be
   open, and other programs keep the keys whenever Hearthstone isn't in front. If
   one of them has a key, StoneReader says so. The Help menu lists the keys too.
+- Control+Alt+Shift+H works in every program while StoneReader is open, even
+  minimized. Copy a card's name first, and it opens the card search with that card
+  found. The name is selected, so Enter goes to the card and typing looks up another.
+  It has to be the whole name, but capitals, accents and punctuation don't matter.
+- Copy a deck's code first, and the same key opens the deck in a window. It says
+  whether you've kept the deck already. If you haven't, Alt+K keeps it. Escape closes
+  the window and keeps nothing.
+- With anything else copied, that key opens an empty search. Escape always goes back
+  to the program you were in. StoneReader only reads what you copied when you press
+  the key or paste, and looking something up never changes it.
 - In the cards tab, type part of a name or any words from the card, such as
   "discover dragon", and press Enter. It finds cards you can put in a deck and
   minions and spells from the Battlegrounds tavern.
@@ -79,9 +89,10 @@ read yet.
 
 Settings in the File menu has three things you can change:
 
-- **Hotkeys:** the keys to hold and the key to press for each of the two hotkeys
+- **Hotkeys:** the keys to hold and the key to press for each of the three hotkeys
   above. New ones work as soon as you press OK. If another program has the keys you
-  chose, or your other hotkey uses them, StoneReader says so and keeps the old ones.
+  chose, or another of your hotkeys uses them, StoneReader says so and keeps the old
+  ones.
 - **Hearthstone's folder:** leave it empty if Hearthstone is in Program Files.
   Otherwise choose the folder that has `Hearthstone.exe` in it.
 - **Volume of card sounds:** how loud StoneReader plays them. Windows, your screen

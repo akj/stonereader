@@ -15,7 +15,7 @@ class Windows:
     """
 
     def __init__(self, *taken: str, folder: Path | None = None) -> None:
-        self._taken = taken
+        self.taken = taken
         self._folder = folder
         self.held: dict[int, str] = {}
         self._write()
@@ -25,7 +25,7 @@ class Windows:
         assert how & 0x4000
         hold = [name for name, bit in _HOLD.items() if how & bit]
         hotkey = "+".join([*hold, chr(key) if key < 0x70 else f"F{key - 0x6F}"])
-        taken = self._taken
+        taken = self.taken
         if self._folder:
             taken = (self._folder / "taken.txt").read_text().split()
         if hotkey in taken or hotkey in self.held.values():

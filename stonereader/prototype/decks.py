@@ -66,6 +66,18 @@ def kept_page(deck: Deck, cards: Cards) -> DeckPage:
     return _read_or_explain(deck, ["kept in StoneReader"], cards, [], is_kept=True)
 
 
+def copied_page(deck: Deck, kept: Kept, cards: Cards) -> DeckPage:
+    """Return the page of a deck you copied, which may be kept already."""
+    try:
+        same = kept.same(deck)
+    except Exception:  # You can still look at it, and trying to keep it says why not.
+        logger.exception("could not read the kept decks")
+        same = None
+    if same:
+        return kept_page(same, cards)
+    return _read_or_explain(deck, ["not kept"], cards, [])
+
+
 def _read_or_explain(
     deck: Deck,
     about: list[str],

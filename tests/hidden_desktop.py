@@ -34,7 +34,8 @@ _WM_GETTEXT, _WM_SYSCHAR, _WM_HOTKEY = 0x0D, 0x106, 0x312
 _LB_GETTEXT, _LB_GETTEXTLEN, _LB_GETCOUNT = 0x189, 0x18A, 0x18B
 _TBM_GETPOS = 0x400
 _QS_ALLINPUT, _PM_REMOVE = 0x4FF, 1
-_GA_ROOT, _GW_HWNDPREV = 2, 3
+_GA_ROOT, _GW_HWNDPREV, _SW_MINIMIZE = 2, 3, 6
+_SW_RESTORE = 9
 _WM_INITMENUPOPUP, _MF_BYPOSITION, _MF_CHECKED = 0x117, 0x400, 8
 
 _WinEvent = ctypes.WINFUNCTYPE(
@@ -176,6 +177,17 @@ class App:
         """
         self.heard.clear()
         _user32.SetActiveWindow(self._main)
+
+    def minimize_main_window(self) -> None:
+        _user32.ShowWindow(self._main, _SW_MINIMIZE)
+
+    def restore_main_window(self) -> None:
+        """Bring it back from being minimized. ``heard`` starts over."""
+        self.heard.clear()
+        _user32.ShowWindow(self._main, _SW_RESTORE)
+
+    def main_window_is_minimized(self) -> bool:
+        return bool(_user32.IsIconic(self._main))
 
     def rows(self) -> int:
         """Return how many rows the list with the focus has."""

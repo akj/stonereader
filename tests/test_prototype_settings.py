@@ -12,7 +12,11 @@ from stonereader.prototype import settings
 from stonereader.prototype.settings import Settings
 
 CHOSEN: dict[str, Any] = {
-    "hotkeys": {"deck": "Control+Alt+F5", "hand": "Alt+Shift+7"},
+    "hotkeys": {
+        "deck": "Control+Alt+F5",
+        "hand": "Alt+Shift+7",
+        "look up": "Control+Alt+Shift+1",
+    },
     "folder": "D:\\Games\\Hearthstone",
     "volume": 40,
 }
@@ -26,8 +30,9 @@ def path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_settings_come_back_as_you_left_them(path: Path) -> None:
-    usual = Settings({"deck": "Control+Shift+L", "hand": "Control+Shift+P"}, "", 100)
-    assert settings.read() == usual
+    usual = {"deck": "Control+Shift+L", "hand": "Control+Shift+P"}
+    usual["look up"] = "Control+Alt+Shift+H"
+    assert settings.read() == Settings(usual, "", 100)
 
     settings.save(Settings(**CHOSEN))
 
@@ -70,9 +75,11 @@ def test_a_damaged_file_means_the_usual_settings_and_is_left_alone(
 
 def test_hotkeys_of_an_older_or_newer_version_do_no_harm(path: Path) -> None:
     path.parent.mkdir()
-    hotkeys = {"deck": "Control+Shift+P", "unknown": "Control+Shift+P"}
+    hotkeys = {"deck": "Control+Alt+Shift+H", "unknown": "Control+Shift+P"}
     path.write_text(json.dumps(CHOSEN | {"hotkeys": hotkeys}), encoding="utf-8")
 
-    # The one that's missing would be Control+Shift+P, but you use that.
-    hotkeys = {"deck": "Control+Shift+P", "hand": "Control+Shift+A"}
+    # The last would be what you use for the first. It's held in every program, so it
+    # gets one that hardly any other uses, not Control+Shift+A.
+    hotkeys = {"deck": "Control+Alt+Shift+H", "hand": "Control+Shift+P"}
+    hotkeys["look up"] = "Control+Alt+Shift+F11"
     assert settings.read() == Settings(hotkeys, CHOSEN["folder"], CHOSEN["volume"])

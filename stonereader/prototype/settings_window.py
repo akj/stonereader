@@ -11,7 +11,7 @@ from pathlib import Path
 import wx
 
 from stonereader.prototype import settings
-from stonereader.prototype.keys import GameKeys, Key
+from stonereader.prototype.keys import Hotkeys, Key
 from stonereader.prototype.settings import HOLD, PRESS, Settings
 
 logger = logging.getLogger(__name__)
@@ -22,9 +22,7 @@ _MARGIN = 8
 _GWL_STYLE, _TBS_DOWNISLEFT = -16, 0x400
 
 
-def open_settings(
-    parent: wx.Window, held: GameKeys, reload: Callable[[], None]
-) -> None:
+def open_settings(parent: wx.Window, held: Hotkeys, reload: Callable[[], None]) -> None:
     """Show the settings window, unless it can't tell what you chose before."""
     try:
         old = settings.read()
@@ -43,7 +41,7 @@ class _SettingsDialog(wx.Dialog):
         self,
         parent: wx.Window,
         old: Settings,
-        held: GameKeys,
+        held: Hotkeys,
         reload: Callable[[], None],
     ) -> None:
         super().__init__(parent, title=_TITLE)

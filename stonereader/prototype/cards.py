@@ -10,6 +10,7 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import cache
 from itertools import chain
 from math import inf
@@ -103,6 +104,15 @@ class Cards:
         """Return a hero's class, such as "Death Knight"."""
         card_class = self._cards.get(card_id, {}).get("cardClass", "")
         return CARD_CLASS_NAMES.get(card_class, UNKNOWN_CLASS)
+
+    def named(self, text: str) -> str:
+        """Return the name of the card that a whole text names, or "".
+
+        It can be spelled any way that the search would find it.
+        """
+        whole = _spelled(text).replace(" ", "")
+        rows = (row for name, *_, row in self._playable if whole and name == whole)
+        return next((row.cards[0].name for row in rows), "")
 
     def search(self, words: str, *filters: str) -> list[Row]:
         """Return the cards that have every word and fit every filter.
@@ -218,6 +228,14 @@ class Cards:
             return []
         name = f"Hero Power. {self.name(card_id)}"
         return [name, _price(power, {}), _text(power, {})]
+
+
+@dataclass(frozen=True)
+class Search:
+    """A search to open: the cards to look in, and the words to start with, if any."""
+
+    cards: Cards
+    words: str
 
 
 def _is_battlegrounds(card: dict[str, Any]) -> bool:

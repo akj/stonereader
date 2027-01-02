@@ -41,16 +41,15 @@ class Kept:
             raise ValueError("decks.json isn't a list")
         return [_saved(each) for each in saved]
 
-    def add(self, text: str) -> Deck | None:
-        """Keep the deck in a text, if it has one. It may be kept already."""
-        deck = _read(text)
-        if deck is None:
-            return None
-        kept = self.decks()
-        for each in kept:
-            if each.code == deck.code:
-                return each
-        self._save([*kept, deck])
+    def same(self, deck: Deck) -> Deck | None:
+        """Return the kept deck that has this one's code, if there is one."""
+        return next((each for each in self.decks() if each.code == deck.code), None)
+
+    def add(self, deck: Deck) -> Deck:
+        """Keep a deck, and return it as it's kept. It may have been already."""
+        if same := self.same(deck):
+            return same
+        self._save([*self.decks(), deck])
         return deck
 
     def remove(self, deck: Deck) -> None:
@@ -70,8 +69,8 @@ def _saved(each: Any) -> Deck:
     raise ValueError("decks.json has something that isn't a deck")
 
 
-def _read(text: str) -> Deck | None:
-    """Find a deck code, and the name Hearthstone puts above it."""
+def find_deck(text: str) -> Deck | None:
+    """Find a deck's code in a text, and the name Hearthstone puts above it."""
     for found in _CODE.finditer(text):
         try:
             parsed = deckstrings.Deck.from_deckstring(found[0])
@@ -79,6 +78,6 @@ def _read(text: str) -> Deck | None:
             continue
         if parsed.heroes and parsed.cards:
             name = _NAME.search(text)
-            fallback = f"Pasted {day(datetime.now())}"
+            fallback = f"Copied {day(datetime.now())}"
             return Deck(name[1] if name else fallback, found[0], number="")
     return None
