@@ -10,6 +10,7 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import cache
 from itertools import chain
 from math import inf
@@ -43,6 +44,8 @@ UNKNOWN_CLASS = "unknown class"
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
+# No card's name is near this long, even with what comes along when you copy it.
+_LONGEST_NAME = 200
 
 
 class Cards:
@@ -54,6 +57,7 @@ class Cards:
         # These take a while, so they're done as cards load, not at the first search.
         self._printed = self._find_printed()
         self._playable = self._find_playable()
+        self._named = self._find_named()
 
     def __bool__(self) -> bool:
         return bool(self._cards)
@@ -103,6 +107,22 @@ class Cards:
         """Return a hero's class, such as "Death Knight"."""
         card_class = self._cards.get(card_id, {}).get("cardClass", "")
         return CARD_CLASS_NAMES.get(card_class, UNKNOWN_CLASS)
+
+    def named(self, text: str) -> str:
+        """Return the name of the card that a whole text names, or "".
+
+        Only letters and digits count, without case or accents.
+        """
+        return "" if len(text) > _LONGEST_NAME else self._named.get(_plain(text), "")
+
+    def _find_named(self) -> dict[str, str]:
+        """Return the name of each card the search finds, by its letters and digits."""
+        named: dict[str, str] = {}
+        for *_, row in self._playable:
+            name = row.cards[0].name
+            if plain := _plain(name):
+                named.setdefault(plain, name)
+        return named
 
     def search(self, words: str, *filters: str) -> list[Row]:
         """Return the cards that have every word and fit every filter.
@@ -218,6 +238,14 @@ class Cards:
             return []
         name = f"Hero Power. {self.name(card_id)}"
         return [name, _price(power, {}), _text(power, {})]
+
+
+@dataclass(frozen=True)
+class Search:
+    """A search to open: the cards to look in, and the words to start with, if any."""
+
+    cards: Cards
+    words: str
 
 
 def _is_battlegrounds(card: dict[str, Any]) -> bool:
@@ -367,6 +395,12 @@ def _and(names: list[str]) -> str:
     return " and ".join(filter(None, [", ".join(different[:-1]), *different[-1:]]))
 
 
+def _plain(text: str) -> str:
+    """Return only the letters and digits of a text, without case or accents."""
+    text = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(filter(str.isalnum, text))
+
+
 def _spelled(text: str) -> str:
     """Return text the way it's looked up, however someone who heard it types it.
 
@@ -421,7 +455,8 @@ def _is_card(card: Any) -> bool:
     numbers = [card[fact] for fact in _NUMBERS & card.keys()]
     runes = card.get("runeCost", {})
     return (
-        all(isinstance(each, list) for each in lists)
+        card["id"] != ""
+        and all(isinstance(each, list) for each in lists)
         and all(isinstance(text, str) for text in chain(texts, *lists))
         and isinstance(runes, dict)
         # True and False are numbers too, to Python.

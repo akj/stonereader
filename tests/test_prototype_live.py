@@ -15,7 +15,7 @@ from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType, GameTag, Zone
 
 from stonereader.prototype.cards import Cards
-from stonereader.prototype.keys import GameKeys, Key
+from stonereader.prototype.keys import Hotkeys, Key
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.logs import Deck
 from stonereader.prototype.pages import Card, Page, notice
@@ -309,22 +309,25 @@ def _broken() -> str:
     raise ValueError
 
 
-def test_keys_are_held_only_in_hearthstone(
+def test_each_key_is_held_only_where_it_works(
     app: wx.App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     windows, frame, said, where = Windows(), wx.Frame(None), [], ["Hearthstone"]
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
     keys = [
-        Key("deck", "deck", lambda: "3 cards left"),
-        Key("hand", "hand", lambda: notice("2 cards in hand")),
-        Key("broken", "broken", _broken),
+        Key("deck", "deck", lambda: "3 cards left", is_everywhere=False),
+        Key("hand", "hand", lambda: notice("2 cards"), is_everywhere=False),
+        Key("broken", "your hero", _broken, is_everywhere=False),
+        Key("look up", "look up", lambda: "a card", is_everywhere=True),
     ]
-    held = GameKeys(
+    hotkeys = {"deck": "Control+Shift+L", "hand": "Control+Alt+F11"}
+    hotkeys |= {"broken": "Alt+Shift+7", "look up": "Control+Alt+Shift+H"}
+    held = Hotkeys(
         frame,
         keys,
-        {"deck": "Control+Shift+L", "hand": "Control+Alt+F11", "broken": "Alt+Shift+7"},
+        hotkeys,
         said.append,
-        lambda _page: False,  # As if Windows refused.
+        lambda _page: "something is in the way",
         lambda: where[0] == "Hearthstone",
     )
 
@@ -340,27 +343,33 @@ def test_keys_are_held_only_in_hearthstone(
     press(windows, frame, "Control+Shift+L")
     held.check()
     press(windows, frame, "Control+Shift+L")
+    press(windows, frame, "Control+Alt+Shift+H")
 
     assert said == [
         "3 cards left",
-        "Windows kept StoneReader's list in the background",
-        "StoneReader couldn't read this game",
+        "something is in the way",
+        "Something went wrong with your hero",
+        "a card",
     ]
-    assert windows.held == {}
+    assert windows.held == {4: "Control+Alt+Shift+H"}
+    assert [row.details.splitlines()[1] for row in held.page().rows] == [
+        *["It works in Hearthstone."] * 3,
+        "It works in every program.",
+    ]
     frame.Destroy()
 
 
 def test_a_key_another_program_has_is_told_once_and_listed(
     app: wx.App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    windows = Windows("Control+Shift+L", "Control+Alt+F5")
+    windows = Windows("Control+Shift+L", "Control+Alt+F5", "Alt+Shift+7")
     frame, said, in_game = wx.Frame(None), [], [True]
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
-    keys = [Key(name, name, str) for name in ("deck", "hand", "turn")]
+    keys = [Key(name, name, str, False) for name in ("deck", "hand", "turn", "hero")]
     chosen = {"deck": "Control+Shift+L", "hand": "Control+Shift+P"}
-    chosen["turn"] = "Control+Alt+F5"
-    show, is_in_game = lambda _page: True, lambda: in_game[0]
-    held = GameKeys(frame, keys, chosen, said.append, show, is_in_game)
+    chosen |= {"turn": "Control+Alt+F5", "hero": "Alt+Shift+7"}
+    show, is_in_game = lambda _page: "", lambda: in_game[0]
+    held = Hotkeys(frame, keys, chosen, said.append, show, is_in_game)
 
     for now in (True, False, True):
         in_game[0] = now
@@ -368,11 +377,14 @@ def test_a_key_another_program_has_is_told_once_and_listed(
     held.use(chosen | {"hand": "Control+Shift+H"})
     held.check()
 
-    assert said == ["Another program has Control Shift L and Control Alt F5"]
+    assert said == [
+        "Another program has Control Shift L, Control Alt F5 and Alt Shift 7"
+    ]
     assert [row.text for row in held.page().rows] == [
         "Control+Shift+L: deck. Another program has this key",
         "Control+Shift+H: hand",
         "Control+Alt+F5: turn. Another program has this key",
+        "Alt+Shift+7: hero. Another program has this key",
     ]
     assert windows.held == {2: "Control+Shift+H"}
     # To give it to another, you tried it, and it was free by then.
@@ -381,7 +393,29 @@ def test_a_key_another_program_has_is_told_once_and_listed(
         "Control+Shift+H: deck",
         "Control+Shift+L: hand",
         "Control+Alt+F5: turn. Another program has this key",
+        "Alt+Shift+7: hero. Another program has this key",
     ]
+    frame.Destroy()
+
+
+def test_a_key_for_everywhere_is_taken_once_the_other_program_is_gone(
+    app: wx.App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows, frame, said = Windows("Control+Alt+Shift+H"), wx.Frame(None), []
+    monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
+    keys = [Key("look up", "look up", str, is_everywhere=True)]
+    chosen, show = {"look up": "Control+Alt+Shift+H"}, lambda _page: ""
+    held = Hotkeys(frame, keys, chosen, said.append, show, lambda: False)
+
+    held.check()
+    held.check()
+    assert said == ["Another program has Control Alt Shift H"]
+    windows.taken = ()
+    held.check()
+
+    assert windows.held == {1: "Control+Alt+Shift+H"}
+    assert [row.text for row in held.page().rows] == ["Control+Alt+Shift+H: look up"]
+    assert len(said) == 1
     frame.Destroy()
 
 
@@ -390,9 +424,9 @@ def test_a_hotkey_is_tried_without_keeping_it_from_anyone(
 ) -> None:
     windows, frame = Windows("Control+Alt+D"), wx.Frame(None)
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
-    keys = [Key("deck", "deck", str)]
+    keys = [Key("deck", "deck", str, is_everywhere=False)]
     chosen = {"deck": "Control+Shift+L"}
-    held = GameKeys(frame, keys, chosen, print, lambda _page: True, lambda: True)
+    held = Hotkeys(frame, keys, chosen, print, lambda _page: "", lambda: True)
     # You left Hearthstone just now, so its keys are still held.
     held.check()
 

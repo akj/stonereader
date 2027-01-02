@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,10 @@ from stonereader.prototype.wording import day
 
 # Every deck code starts with the same three bytes, whatever the format.
 _CODE = re.compile(r"\bAAE[A-Za-z0-9+/]+=*")
-_NAME = re.compile(r"^[ \t]*###[ \t]*(\S.*?)\s*$", re.MULTILINE)
+_NAME = re.compile(r"^[ \t]*###[ \t]*(\S.*)", re.MULTILINE)
+# What you copied can be anything, of any size. No deck's code is near this long, and a
+# text with this many that only look like one has none.
+_LONGEST_CODE, _MOST_TRIES = 1000, 100
 
 
 class Kept:
@@ -36,20 +40,20 @@ class Kept:
             found = old_app(
                 self._home, "SELECT name, deckstring FROM decks ORDER BY id"
             )
-            return [Deck(name, code, number="") for name, code in found]
+            return [Deck(name, _padded(code), number="") for name, code in found]
         if not isinstance(saved, list):
             raise ValueError("decks.json isn't a list")
         return [_saved(each) for each in saved]
 
-    def add(self, text: str) -> Deck | None:
-        """Keep the deck in a text, if it has one. It may be kept already."""
-        deck = _read(text)
-        if deck is None:
-            return None
+    def same(self, deck: Deck) -> Deck | None:
+        """Return the kept deck that has this one's code, if there is one."""
+        return _same(self.decks(), deck)
+
+    def add(self, deck: Deck) -> Deck:
+        """Keep a deck, and return it as it's kept. It may have been already."""
         kept = self.decks()
-        for each in kept:
-            if each.code == deck.code:
-                return each
+        if same := _same(kept, deck):
+            return same
         self._save([*kept, deck])
         return deck
 
@@ -63,22 +67,35 @@ class Kept:
         write(self._path, json.dumps(saved, indent=1).encode())
 
 
+def _same(kept: list[Deck], deck: Deck) -> Deck | None:
+    return next((each for each in kept if each.code == deck.code), None)
+
+
+def _padded(code: str) -> str:
+    """Return a code with as many "=" as it should end in, so it's only kept once."""
+    code = code.rstrip("=")
+    return code + "=" * (-len(code) % 4)
+
+
 def _saved(each: Any) -> Deck:
     match each:
         case {"name": str(name), "code": str(code)}:
-            return Deck(name, code, number="")
+            return Deck(name, _padded(code), number="")
     raise ValueError("decks.json has something that isn't a deck")
 
 
-def _read(text: str) -> Deck | None:
-    """Find a deck code, and the name Hearthstone puts above it."""
-    for found in _CODE.finditer(text):
+def find_deck(text: str) -> Deck | None:
+    """Find a deck's code in a text, and the name Hearthstone puts above it."""
+    for found in islice(_CODE.finditer(text), _MOST_TRIES):
+        if len(found[0]) > _LONGEST_CODE:
+            continue
+        code = _padded(found[0])
         try:
-            parsed = deckstrings.Deck.from_deckstring(found[0])
+            parsed = deckstrings.Deck.from_deckstring(code)
         except Exception:  # It tells a code that's cut short in many ways.
             continue
         if parsed.heroes and parsed.cards:
-            name = _NAME.search(text)
-            fallback = f"Pasted {day(datetime.now())}"
-            return Deck(name[1] if name else fallback, found[0], number="")
+            names = _NAME.findall(text[: found.start()])
+            name = names[-1].rstrip() if names else f"Copied {day(datetime.now())}"
+            return Deck(name, code, number="")
     return None

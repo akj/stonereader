@@ -13,14 +13,14 @@ from stonereader.prototype.cards import load_cards
 from stonereader.prototype.decks import load_decks, load_kept
 from stonereader.prototype.games import load_games, save_logs
 from stonereader.prototype.kept import Kept
-from stonereader.prototype.keys import GameKeys, Key, in_hearthstone, speaker
+from stonereader.prototype.keys import Hotkeys, Key, in_hearthstone, speaker
 from stonereader.prototype.live import LiveGame, ask, deck_left, opponent_hand
 from stonereader.prototype.pages import Page, notice
 from stonereader.prototype.records import Records
 from stonereader.prototype.replays import Replays
 from stonereader.prototype.settings import Settings
 from stonereader.prototype.settings_window import open_settings
-from stonereader.prototype.window import Library, MainFrame, show_running
+from stonereader.prototype.window import NOT_READY, Library, MainFrame, show_running
 from stonereader.services._logging_config import configure_logging
 
 HOME = Path.home() / ".stonereader"
@@ -74,7 +74,7 @@ def _load() -> Library:
 
 def _ask(frame: MainFrame, question: Callable[[LiveGame], str | Page]) -> str | Page:
     if frame.library is None:
-        return "StoneReader isn't ready yet"
+        return NOT_READY
     try:
         chosen = settings.read()
     except OSError as exc:
@@ -100,20 +100,23 @@ def main() -> None:
         show_running()
         return
     frame = MainFrame(_load, lambda: open_settings(frame, held, frame.reload))
-    hand = partial(_ask, frame, opponent_hand)
+    left, hand = (partial(_ask, frame, each) for each in (deck_left, opponent_hand))
     keys = [
-        Key("deck", "the cards left in your deck", partial(_ask, frame, deck_left)),
-        Key("hand", "the cards your opponent holds", hand),
+        Key("deck", "the cards left in your deck", left, is_everywhere=False),
+        Key("hand", "the cards your opponent holds", hand, is_everywhere=False),
+        Key(
+            "look up", "the card or deck you copied", frame.look_up, is_everywhere=True
+        ),
     ]
-    held = GameKeys(
+    held = Hotkeys(
         frame,
         keys,
         _hotkeys(),
         speaker(),
-        frame.show_over_game,
+        frame.show_in_front,
         in_hearthstone,
     )
-    frame.add_help("&Keys during a game", held.page)
+    frame.add_help("&Hotkeys", held.page)
     frame.Show()
     app.MainLoop()
 

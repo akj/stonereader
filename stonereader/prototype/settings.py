@@ -39,7 +39,12 @@ HOTKEYS = {
 
 
 def _usual_hotkeys() -> dict[str, str]:
-    return {"deck": "Control+Shift+L", "hand": "Control+Shift+P"}
+    return {
+        "deck": "Control+Shift+L",
+        "hand": "Control+Shift+P",
+        # Held in every program, so it's one that few others use.
+        "look up": "Control+Alt+Shift+H",
+    }
 
 
 @dataclass(frozen=True)
@@ -99,7 +104,8 @@ def _checked(saved: Any) -> Settings:
         raise ValueError(f"these aren't settings: {saved}")
     for name in usual:
         if name not in hotkeys:
-            # You may have chosen its usual keys for another.
-            keys = usual[name], *HOTKEYS
+            # You may have chosen its usual keys for another. The last ones here are
+            # those that other programs use least.
+            keys = usual[name], *reversed(HOTKEYS)
             hotkeys[name] = next(key for key in keys if key not in hotkeys.values())
     return Settings(hotkeys, folder, volume)
