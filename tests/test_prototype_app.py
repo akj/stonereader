@@ -472,8 +472,11 @@ def _count_a_replay(_session: Path, app: App) -> None:
     app.wait_for("From a file, Won against Rogue")
     app.press(YOURS, CTRL)
     app.wait_for("From a file, counted, Won against Rogue")
+    # "Count as yours", in the Edit menu, which only means something in this tab.
+    assert app.is_checked(1, 3)
     app.press(TAB, CTRL)
     app.wait_for("All decks, 2 wins, 0 losses")
+    assert not app.is_checked(1, 3)
     _back_to_games(app, "From a file, counted, Won against Rogue")
     app.press(YOURS, CTRL)
     app.wait_for("From a file, Won against Rogue")

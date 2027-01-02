@@ -31,6 +31,18 @@ WATCHING, STOPPED = (
     f"D 21:20:00.0000000 ================== {what} ==================\n"
     for what in ("Begin Spectating 1st player", "End Spectator Mode")
 )
+# While you watch one player, you can start to watch the other as well.
+WATCHING_BOTH = WATCHING.replace("1st", "2nd")
+
+
+def short(log: str) -> str:
+    """Cut a game down to how it starts and ends, which is all a record goes by."""
+    start = log.index("\n", log.index("tag=STEP value=MAIN_READY")) + 1
+    over = re.search(r".* tag=PLAYSTATE value=(WON|LOST)", log)
+    assert over
+    return log[:start] + log[over.start() :]
+
+
 CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
 DECKS = """\
 I 21:26:00.0000000 Finding Game With Deck:

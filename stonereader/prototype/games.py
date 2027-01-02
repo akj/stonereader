@@ -142,7 +142,8 @@ def load_results(saved_dir: Path, cards: Cards) -> tuple[list[Result], set[str]]
             continue
         if result := _result(log, table):
             results.append(result)
-    return results, watched
+    # You can have a game twice, if you only watched the rest of it.
+    return [each for each in results if each.seed not in watched], watched
 
 
 def _result(log: GameLog, table: Table) -> Result | None:

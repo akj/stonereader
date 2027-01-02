@@ -6,11 +6,12 @@ import logging
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime
 from functools import partial
 from heapq import merge
 from pathlib import Path
 
-from stonereader.prototype.cards import Cards
+from stonereader.prototype.cards import UNKNOWN_CLASS, Cards
 from stonereader.prototype.games import GamePage, Result, load_results, load_some
 from stonereader.prototype.pages import Page, Row, notice
 from stonereader.prototype.replays import Replays, marked
@@ -28,14 +29,14 @@ class Records:
         self._saved_dir = saved_dir
         self._cards = cards
         self._replays = replays
+        # What each file said when it was last read. Its note may not say so yet.
+        self._checked: dict[Path | None, GamePage] = {}
         own, self._watched = load_results(saved_dir, cards)
-        self._own = _once(own)
+        self._own = self._once(own)
 
     def all_decks(self) -> Page:
         """Return your whole record, with the games you've counted until now."""
-        files = self._replays.counted()
-        played = [each for each in files if each.seed not in self._watched]
-        results = _once([*self._own, *played])
+        results = self._once([*self._own, *self._counted()])
         rows = self.rows(results) or notice("No games won or lost yet").rows
         return Page(f"All decks, {record(results)}", rows)
 
@@ -51,6 +52,9 @@ class Records:
         result = noted if page.is_unreadable else page.result
         if result and result.seed in self._watched:
             result = None
+        if noted and result and result.against == UNKNOWN_CLASS:
+            # There may just be no card data this time.
+            result = replace(result, against=noted.against)
         if noted and noted != result:
             # It was watched, or StoneReader knows a card now that it didn't then.
             try:
@@ -59,6 +63,7 @@ class Records:
                 logger.exception("could not correct what %s counts as", page.file)
         started = result.started if result else page.started
         page = replace(page, result=result, started=started)
+        self._checked[page.file] = page
         return marked(page, is_counted=noted is not None and result is not None)
 
     def with_deck(self, numbers: set[str]) -> list[Result]:
@@ -86,21 +91,39 @@ class Records:
         """Read the games behind a record, newest first."""
         own = (each for each in results if each.file is None)
         logged = load_some(self._saved_dir, self._cards, own)
+        # These don't say that they count. You may take one back with this still open.
         files = (
             # One that was damaged since doesn't say when it was played.
-            marked(replace(page, started=each.started), is_counted=True)
+            replace(page, started=each.started)
             for each in results
             if each.file
             for page in self._replays.read([each.file], self._cards)
         )
         return merge(logged, files, key=lambda page: page.started, reverse=True)
 
+    def _counted(self) -> list[Result]:
+        """Return what the files you counted add, by what each said when last read."""
+        found = []
+        for noted in self._replays.counted():
+            page = self._checked.get(noted.file)
+            result = page.result if page else noted
+            if result and result.seed not in self._watched:
+                found.append(result)
+        return found
 
-def _once(results: list[Result]) -> list[Result]:
-    """Return each game once, newest first. Your own goes before a file of it."""
-    best_last = sorted(results, key=lambda each: (each.file is None, each.started))
-    games = {each.seed or each.file: each for each in best_last}
-    return sorted(games.values(), key=lambda each: each.started, reverse=True)
+    def _once(self, results: list[Result]) -> list[Result]:
+        """Return each game once, newest first.
+
+        Your own goes before a file of it, and a file before one that can't be read.
+        """
+
+        def worth(result: Result) -> tuple[bool, bool, datetime]:
+            page = self._checked.get(result.file)
+            can_read = page is None or not page.is_unreadable
+            return result.file is None, can_read, result.started
+
+        games = {each.seed or each.file: each for each in sorted(results, key=worth)}
+        return sorted(games.values(), key=lambda each: each.started, reverse=True)
 
 
 def record(results: list[Result]) -> str:
@@ -109,5 +132,10 @@ def record(results: list[Result]) -> str:
     wins = sum(result.won for result in results)
     losses = games - wins
     text = f"{count(wins, 'win')}, {losses} {'loss' if losses == 1 else 'losses'}"
+    if not games:
+        return text
     # Half a percent counts as a whole one.
-    return f"{text}, {(100 * wins + games // 2) // games} percent" if games else text
+    percent = (100 * wins + games // 2) // games
+    if wins and losses:  # It isn't all of them, or none.
+        percent = min(max(percent, 1), 99)
+    return f"{text}, {percent} percent"

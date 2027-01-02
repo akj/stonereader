@@ -215,9 +215,8 @@ def lone_game(log: bytes, written: datetime) -> GameLog:
     start = first.start()
     seed = _seed(log, start, len(log)) or b""
     marks = _marks(log)
-    # It may only have the end of it, if it was cut from where the game starts.
-    ends = next((not on for mark, on in marks if mark > start), False)
-    watched = ends or _is_watched(marks, start)
+    # There's only this game for a line about watching to be about.
+    watched = _is_watched(marks, start) or any(mark > start for mark, _on in marks)
     return _read([_Stretch(started, seed, deck=None, log=log, watched=watched)])
 
 

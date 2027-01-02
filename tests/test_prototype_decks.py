@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +15,12 @@ from hearthstone.enums import FormatType
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.decks import load_decks, load_kept
-from stonereader.prototype.games import save_logs
+from stonereader.prototype.games import Result, save_logs
 from stonereader.prototype.kept import Kept
 from stonereader.prototype.pages import Page, Row
-from stonereader.prototype.records import Records
+from stonereader.prototype.records import Records, record
 from stonereader.prototype.replays import Replays
+from tests.test_prototype import short
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
@@ -201,12 +203,7 @@ def test_a_deck_keeps_its_record_when_edited(tmp_path: Path) -> None:
 
 def test_more_than_20_games_also_say_how_the_last_20_went(tmp_path: Path) -> None:
     tempo = QUEUED + deck("Tempo", 7, {2: 2})
-    # Only how a game starts and ends matters here.
-    end = WIN.rindex("\n", 0, WIN.index(" tag=PLAYSTATE value=WON"))
-    start = WIN.index("\n", WIN.index("tag=STEP value=MAIN_READY"))
-    won, lost = (
-        log[: start + 1] + log[end + 1 :] for log in (WIN, ending("=LOST", "=WON"))
-    )
+    won, lost = short(WIN), short(ending("=LOST", "=WON"))
     known = Cards(DATA + json.loads((FIXTURES / "cards.json").read_text("utf-8")))
     for day in range(1, 21):
         log_in(tmp_path, day, tempo, game=lost if day < 9 else won)
@@ -232,6 +229,25 @@ def test_more_than_20_games_also_say_how_the_last_20_went(tmp_path: Path) -> Non
         "Lost against Death Knight, January 3",
         "Lost against Death Knight, January 2",
     ]
+
+
+@pytest.mark.parametrize(
+    ("wins", "losses", "says"),
+    [
+        (199, 1, "199 wins, 1 loss, 99 percent"),
+        (1, 299, "1 win, 299 losses, 1 percent"),
+        (1, 7, "1 win, 7 losses, 13 percent"),
+    ],
+)
+def test_only_all_or_none_is_100_or_0_percent(
+    wins: int, losses: int, says: str
+) -> None:
+    results = [
+        Result("", datetime(2026, 1, 1), "7", "Mage", won)
+        for won in [True] * wins + [False] * losses
+    ]
+
+    assert record(results) == says
 
 
 def found(words: str, *filters: str) -> list[str]:

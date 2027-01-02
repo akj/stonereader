@@ -521,7 +521,7 @@ class MainFrame(wx.Frame):
 
     def _on_menu(self, event: wx.MenuEvent) -> None:
         event.Skip()
-        page = self.games.selected
+        page = self.games.selected if self._count_item.IsEnabled() else None
         self._count_item.Check(isinstance(page, GamePage) and page.is_counted)
 
     def _copy_code(self) -> None:

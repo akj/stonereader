@@ -104,7 +104,7 @@ class Replays:
         noted = self.noted(file)
         self.count(file, None)
         try:
-            file.unlink()
+            file.unlink(missing_ok=True)
         except OSError:
             self.count(file, noted)
             raise
