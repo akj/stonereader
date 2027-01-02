@@ -53,7 +53,7 @@ class Hotkeys:
         keys: list[Key],
         hotkeys: dict[str, str],
         say: Callable[[str], None],
-        show: Callable[[Page | Search], bool],
+        show: Callable[[Page | Search], str],
         in_game: Callable[[], bool],
     ) -> None:
         # wx has its own way to do this, but it drops the part about once.
@@ -142,10 +142,8 @@ class Hotkeys:
             answer = f"Something went wrong with {key.tells}"
         if not (key.is_everywhere or self._in_game()):
             return  # Leave be whatever you've gone to since you pressed it.
-        if isinstance(answer, str):
-            self._say(answer)
-        elif not self._show(answer):
-            self._say("Windows kept StoneReader in the background")
+        if said := answer if isinstance(answer, str) else self._show(answer):
+            self._say(said)
 
 
 def speaker() -> Callable[[str], None]:

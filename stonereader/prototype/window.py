@@ -34,7 +34,7 @@ from stonereader.prototype.replays import KINDS, Replays
 
 logger = logging.getLogger(__name__)
 
-_user32 = ctypes.WinDLL("user32")
+_user32, _kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
 _TITLE = "StoneReader"
 NOT_READY = "StoneReader isn't ready yet"
 _MARGIN = 8
@@ -42,7 +42,7 @@ _BUSY = "Another program is using the clipboard. Try again."
 _SOUNDS = "Card &sounds\tCtrl+L"
 # Finding sounds is over sooner than this, except after Hearthstone changes.
 _SOON_MS = 300
-_SW_RESTORE, _GW_OWNER = 9, 4
+_SW_RESTORE = 9
 _LB_GETCARETINDEX = 0x19F
 
 
@@ -495,12 +495,13 @@ class MainFrame(wx.Frame):
             return copied_page(deck, self.library.kept, self.library.cards)
         return Search(self.library.cards, self.library.cards.named(text))
 
-    def show_in_front(self, what: Page | Search) -> bool:
+    def show_in_front(self, what: Page | Search) -> str:
         """Open something in front of where you are, which closing it goes back to.
 
-        It replaces what this opened before. Return whether Windows let it come to
-        the front.
+        It replaces what this opened before. Return what's in the way, if anything is.
         """
+        if _has_dialog(self):
+            return "StoneReader has a message or a dialog open. Close that first"
         before, now = self._in_front, _user32.GetForegroundWindow()
         # From what it opened before, you still go back to the same place.
         if not _is_from(before, now):
@@ -517,7 +518,7 @@ class MainFrame(wx.Frame):
         is_in_front = _go_to(frame.GetHandle())
         if before:
             before.Destroy()
-        return is_in_front
+        return "" if is_in_front else "Windows kept StoneReader in the background"
 
     def _frame_for(self, what: Page | Search) -> wx.Frame:
         match what:
@@ -948,10 +949,22 @@ def _is_from(window: wx.Window | None, handle: int) -> bool:
     """Return whether a handle is this window's, or that of one opened from it."""
     if not window:
         return False
-    # A message box is Windows' own, so only its owner is known here.
-    handles = handle, _user32.GetWindow(handle, _GW_OWNER)
     opened = window.GetChildren()
-    return window.GetHandle() in handles or any(_is_from(w, handle) for w in opened)
+    return window.GetHandle() == handle or any(_is_from(w, handle) for w in opened)
+
+
+def _has_dialog(main: wx.Window) -> bool:
+    """Return whether a message is open, or a dialog to choose a file or folder.
+
+    Those are Windows' own. Until they close, no other window here hears Tab or Escape.
+    """
+    thread, dialog = _kernel32.GetCurrentThreadId(), 0
+    while dialog := _user32.FindWindowExW(None, dialog or None, "#32770", None):
+        is_here = _user32.GetWindowThreadProcessId(dialog, None) == thread
+        is_ours = is_here and _is_from(main, dialog)  # Such as the settings.
+        if is_here and not is_ours and _user32.IsWindowVisible(dialog):
+            return True
+    return False
 
 
 def show_running() -> None:

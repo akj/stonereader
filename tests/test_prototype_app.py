@@ -871,7 +871,6 @@ def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) ->
 # there, the window in front is another program's, with the number in it. Each window
 # that should come forward is written down, and one of StoneReader's does. So is what's
 # said, and each message box with the window it's from.
-# Number 999 is a message box of StoneReader's own, which is Windows' and not wx's.
 _ANYWHERE = """
 import sys
 import time
@@ -896,6 +895,10 @@ def slowly():
 def copied():
     note("read.txt", "the clipboard")
     text = (folder / "clipboard.txt").read_text(encoding="utf-8")
+    if text == "with a dialog open":
+        # What a message box is made of, without its sound.
+        popup_and_visible = 0x80000000 | 0x10000000
+        real.CreateWindowExW(0, "#32770", "", popup_and_visible, *[0] * 8)
     return None if text == "busy" else text
 
 class Windows:
@@ -903,9 +906,9 @@ class Windows:
         return getattr(real, name)
     def GetForegroundWindow(self):
         return int(other.read_text()) if other.exists() else real.GetActiveWindow()
-    def GetWindow(self, window, how):
-        return real.GetActiveWindow() if window == 999 else real.GetWindow(window, how)
     def SetForegroundWindow(self, window):
+        if (folder / "refuse").exists():
+            return 0
         note("asked.txt", window)
         if not real.IsWindow(window):
             return other.write_text(str(window))
@@ -988,14 +991,19 @@ def _look_up_cards(session: Path, app: App) -> None:
     app.wait_for(_BOX)
     app.press(ESCAPE)
     _wait_to_go_back(folder, 777, 777, 888)
-    # And with a message still open, not to that.
+    (folder / "refuse").touch()
+    app.hotkey(3)
+    _wait_until(lambda: len(said.read_text().splitlines()) == 3)
+    (folder / "refuse").unlink()
+    app.go_to_main_window()
+    _open_settings(app)
     app.hotkey(3)
     app.wait_for(_BOX)
-    (folder / "elsewhere").write_text("999")
+    # Nothing would hear Escape in front of one of Windows' own dialogs.
+    clipboard.write_text("with a dialog open")
     app.hotkey(3)
-    app.wait_for(_BOX)
-    app.press(ESCAPE)
-    _wait_to_go_back(folder, 777, 777, 888, 888)
+    _wait_until(lambda: len(said.read_text().splitlines()) == 4)
+    assert app.heard == []
 
 
 def test_a_copied_name_opens_the_search_from_any_program(tmp_path: Path) -> None:
@@ -1009,9 +1017,11 @@ def test_a_copied_name_opens_the_search_from_any_program(tmp_path: Path) -> None
     assert (tmp_path / "said.txt").read_text().splitlines() == [
         "StoneReader isn't ready yet",
         "Another program is using the clipboard. Try again.",
+        "Windows kept StoneReader in the background",
+        "StoneReader has a message or a dialog open. Close that first",
     ]
     # Only when you pressed the key, and not before there was anything to look in.
-    assert len((tmp_path / "read.txt").read_text().splitlines()) == 8
+    assert len((tmp_path / "read.txt").read_text().splitlines()) == 9
 
 
 def _look_at_decks(session: Path, app: App) -> None:

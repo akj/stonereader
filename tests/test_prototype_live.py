@@ -327,7 +327,7 @@ def test_each_key_is_held_only_where_it_works(
         keys,
         hotkeys,
         said.append,
-        lambda _page: False,  # As if Windows refused.
+        lambda _page: "something is in the way",
         lambda: where[0] == "Hearthstone",
     )
 
@@ -347,7 +347,7 @@ def test_each_key_is_held_only_where_it_works(
 
     assert said == [
         "3 cards left",
-        "Windows kept StoneReader in the background",
+        "something is in the way",
         "Something went wrong with your hero",
         "a card",
     ]
@@ -368,7 +368,7 @@ def test_a_key_another_program_has_is_told_once_and_listed(
     keys = [Key(name, name, str, False) for name in ("deck", "hand", "turn", "hero")]
     chosen = {"deck": "Control+Shift+L", "hand": "Control+Shift+P"}
     chosen |= {"turn": "Control+Alt+F5", "hero": "Alt+Shift+7"}
-    show, is_in_game = lambda _page: True, lambda: in_game[0]
+    show, is_in_game = lambda _page: "", lambda: in_game[0]
     held = Hotkeys(frame, keys, chosen, said.append, show, is_in_game)
 
     for now in (True, False, True):
@@ -404,7 +404,7 @@ def test_a_key_for_everywhere_is_taken_once_the_other_program_is_gone(
     windows, frame, said = Windows("Control+Alt+Shift+H"), wx.Frame(None), []
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
     keys = [Key("look up", "look up", str, is_everywhere=True)]
-    chosen, show = {"look up": "Control+Alt+Shift+H"}, lambda _page: True
+    chosen, show = {"look up": "Control+Alt+Shift+H"}, lambda _page: ""
     held = Hotkeys(frame, keys, chosen, said.append, show, lambda: False)
 
     held.check()
@@ -426,7 +426,7 @@ def test_a_hotkey_is_tried_without_keeping_it_from_anyone(
     monkeypatch.setattr("stonereader.prototype.keys._user32", windows)
     keys = [Key("deck", "deck", str, is_everywhere=False)]
     chosen = {"deck": "Control+Shift+L"}
-    held = Hotkeys(frame, keys, chosen, print, lambda _page: True, lambda: True)
+    held = Hotkeys(frame, keys, chosen, print, lambda _page: "", lambda: True)
     # You left Hearthstone just now, so its keys are still held.
     held.check()
 
