@@ -317,7 +317,7 @@ class _Story:
         offers = self._tavern()
         text = f"Tavern offers {listed(map(table.name, offers))}"
         cards = self._cards(offers, on_offer=True)
-        lines = [f"{text}.", "\n\n".join(cards.values())]
+        lines = [f"{text}.", *(["\n\n".join(cards.values())] if cards else [])]
         self.rows.append(Row(text, "\n".join(lines), cards=self._about(offers)))
 
     def _tavern(self) -> list[Entity]:

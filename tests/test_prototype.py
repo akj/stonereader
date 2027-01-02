@@ -471,17 +471,19 @@ def test_cards_dropped_from_the_data_keep_their_names(
 ) -> None:
     cache = tmp_path / "cards.json"
     cache.write_text(
-        '[{"id": "A", "name": "Wisp"}, {"id": "B", "name": "Before"}]', encoding="utf-8"
+        '[{"id": "A", "name": "Wisp"}, {"id": "B", "name": "Before"},'
+        ' {"id": "C", "name": "Dropped"}]',
+        encoding="utf-8",
     )
     monkeypatch.setattr(time, "time", lambda: cache.stat().st_mtime + 1_000_000)
     # A damaged card isn't worth losing the one you have for.
-    new = b'[{"id": "B", "name": "After"}, {"id": "A", "name": null}]'
+    new = b'[{"id": "B", "name": "After"}, {"id": "A"}]'
     answer = _Response(new)
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: answer)
 
     cards = load_cards(cache)
 
-    assert (cards.name("A"), cards.name("B")) == ("Wisp", "After")
+    assert [cards.name(card_id) for card_id in "ABC"] == ["Wisp", "After", "Dropped"]
 
 
 def test_a_damaged_card_is_only_one_unknown_card(tmp_path: Path) -> None:

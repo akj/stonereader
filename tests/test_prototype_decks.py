@@ -341,6 +341,15 @@ HEARD = [
         "Legendary|2 copies|Badlands",
     ),
 ]
+# A Battlegrounds minion can have a rarity from its other game.
+HEARD += [
+    (
+        card(27, "Warleader", 3, type="MINION", attack=3, health=3, text="Your other.")
+        | {"races": ["MURLOC"], "rarity": "EPIC", "set": "BATTLEGROUNDS"}
+        | {"techLevel": 2},
+        "Warleader|Tier 2|3 3|Your other.|Murloc|Minion",
+    )
+]
 HANDCANNON = card(26, "Handcannon", 2, type="HERO_POWER", text="Shoot!")
 
 
@@ -350,7 +359,8 @@ def test_a_card_reads_line_by_line_as_in_hearthstone_access(
 ) -> None:
     cards = Cards([known, HANDCANNON])
 
-    assert cards.details(known["id"], {}, copies=2).split("\n") == heard.split("|")
+    copies = 2 if "copies" in heard else 0
+    assert cards.details(known["id"], {}, copies).split("\n") == heard.split("|")
 
 
 def test_a_card_found_has_its_text_first_and_the_rest_in_its_details() -> None:

@@ -148,8 +148,9 @@ class Cards:
             # What you find can be from either game, and only one has sets.
             where = [belongs] if _is_battlegrounds(cards[0]) else _printings(cards)
             details = [*facts, *filter(None, where)]
-            if flavor := cards[0].get("flavor"):
-                details.append(card_text(flavor, []))
+            # One card's flavor text looks like markup, and nothing is left of it.
+            if flavor := card_text(cards[0].get("flavor", ""), []):
+                details.append(flavor)
             name = _spelled(self.name(cards[0]["id"])).split()
             starts = "".join(f" {''.join(name[n:])}" for n in range(len(name)))
             everything = f" {_spelled(f'{line} {belongs}')}"
@@ -335,12 +336,16 @@ def _classes(card: dict[str, Any]) -> list[str]:
 
 
 def _printings(cards: list[dict[str, Any]]) -> list[str]:
-    """Return the rarity, sets and class of a card's printings, a line each."""
+    """Return the rarity, sets and class of a card's printings, a line each.
+
+    Battlegrounds has none of these. What its data says is left from the card's
+    other game, or only for looks.
+    """
+    if _is_battlegrounds(cards[0]):
+        return ["", "", ""]
     rarities = [card.get("rarity", "").capitalize() for card in cards]
     sets = [set_name(card.get("set", ""), short=True) for card in cards]
-    # A Battlegrounds minion has a class, but only for looks.
-    classes = [] if _is_battlegrounds(cards[0]) else _classes(cards[0])
-    return [_and(rarities), _and(sets), _and(classes)]
+    return [_and(rarities), _and(sets), _and(_classes(cards[0]))]
 
 
 def _belongs(cards: list[dict[str, Any]]) -> str:
@@ -408,7 +413,7 @@ def _cached(path: Path) -> list[dict[str, Any]]:
 
 def _is_card(card: Any) -> bool:
     """Return whether every fact used here is what it should be."""
-    if not isinstance(card, dict) or "id" not in card:
+    if not isinstance(card, dict) or not {"id", "name"} <= card.keys():
         return False
     lists = [card[fact] for fact in _LISTS & card.keys()]
     texts = [card[fact] for fact in _TEXTS & card.keys()]
