@@ -631,7 +631,9 @@ class _SoundsFrame(wx.Frame):
         self._closed = threading.Event()
         self._choices = _Choices(self, "&Sounds", "&Play", self._play)
         _add_menu(self, "&Go", ("&Close\tEsc", self.Close))
-        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+        self.Bind(wx.EVT_CLOSE, self._on_end)
+        # A window goes without being closed when the one it's from does.
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_end)
         self._choices.button.SetDefault()
         self._choices.list.SetFocus()
         threading.Thread(target=self._find, args=(cards,), daemon=True).start()
@@ -677,24 +679,28 @@ class _SoundsFrame(wx.Frame):
         else:
             wx.CallAfter(self._hear, asked, wav)
 
+    def _is_wanted(self, asked: int) -> bool:
+        """Return whether you've neither gone on to another sound nor closed this."""
+        return asked == self._last_asked and not self._closed.is_set()
+
     def _hear(self, asked: int, wav: bytes) -> None:
-        if self and asked == self._last_asked:  # You may have gone on to another.
+        if self._is_wanted(asked):
             try:
                 sounds.play(wav)
             except OSError as exc:
                 self._say_silent(asked, exc)
 
     def _say_silent(self, asked: int, why: Exception) -> None:
-        if self and asked == self._last_asked:
+        if self._is_wanted(asked):
             text = f"StoneReader couldn't play this sound: {why}"
             wx.MessageBox(text, _TITLE, parent=self)
 
-    def _on_destroy(self, event: wx.WindowDestroyEvent) -> None:
-        # A window goes without being closed when the one it's from does.
+    def _on_end(self, event: wx.Event) -> None:
         event.Skip()
-        self._closed.set()
-        if self._asked == self._last_asked:
-            sounds.stop()
+        if not self._closed.is_set():
+            self._closed.set()
+            if self._asked == self._last_asked:
+                sounds.stop()
 
 
 def _open(frame: wx.Frame, back: wx.Notebook | wx.Panel) -> None:

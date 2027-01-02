@@ -36,7 +36,6 @@ _LISTS = {"classes", "races"}
 # What you can filter by. The last cost has every higher one too.
 CLASSES = sorted(CARD_CLASS_NAMES.values())
 COSTS = [*(f"{cost} mana" for cost in range(10)), "10 or more mana"]
-_BARTENDER = "TB_BaconShopBob"
 
 
 class Cards:
@@ -69,27 +68,26 @@ class Cards:
 
     def about(self, *card_ids: str) -> tuple[Card, ...]:
         """Return each different card for a row, leaving out any without an id."""
-        found = []
+        found: dict[tuple[str, frozenset[str]], Card] = {}
         for card_id in filter(None, card_ids):
             card = self._cards.get(card_id, {})
             # Most reprints and every golden minion sound like the one they copy. Only
             # a golden one says which that is.
             copied = self.id(card.get("battlegroundsNormalDbfId", 0))
-            alike = self._printed.get((card.get("name"), card.get("type")), [])
-            ids = dict.fromkeys(filter(None, [card_id, copied, *alike]))
-            found.append(Card(self.name(card_id), tuple(ids), self._cards.keys()))
-        return tuple(dict.fromkeys(found))
+            named = self._printed.get((card.get("name"), card.get("type")), [])
+            alike = [each for each in named if _is_reprint(card, self._cards[each])]
+            ids = tuple(dict.fromkeys(filter(None, [card_id, copied, *alike])))
+            about = Card(self.name(card_id), ids, self._cards.keys())
+            # Two printings of a card each have their own id first.
+            found.setdefault((about.name, frozenset(ids)), about)
+        return tuple(found.values())
 
     def _find_printed(self) -> dict[tuple[str | None, str | None], list[str]]:
-        """Return every id each card has, by its name and type.
-
-        Those you can collect are first. The rest can be a token or a boss that
-        only shares its name. A hero who tends the bar only talks about the tavern.
-        """
+        """Return every id each name has, by type, those you can collect first."""
         printed: dict[tuple[str | None, str | None], list[str]] = {}
         cards = self._cards.items()
         for card_id, card in sorted(cards, key=lambda c: not c[1].get("collectible")):
-            if "name" in card and not card_id.startswith(_BARTENDER):
+            if "name" in card:
                 key = card["name"], card.get("type")
                 printed.setdefault(key, []).append(card_id)
         return printed
@@ -196,6 +194,19 @@ class Cards:
         )
         text = card_text(template, data)
         return ", ".join(filter(None, parts)) + "." + (f" {text}" if text else "")
+
+
+def _is_reprint(card: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Return whether another card of the same name and type should sound the same.
+
+    For one you can collect, that's another you can collect, not its token or a boss.
+    Heroes share names more than any: Lady Vashj is a skin, a boss and a tavern hero,
+    each with her own lines. So they need the same artist too.
+    """
+    both = card.get("collectible") and other.get("collectible")
+    if card.get("type") == "HERO":
+        return bool(both and card.get("artist") == other.get("artist"))
+    return bool(both or not card.get("collectible"))
 
 
 def _is_playable(card: dict[str, Any]) -> bool:

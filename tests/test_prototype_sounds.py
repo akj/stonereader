@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import struct
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import wx
 
-from stonereader.prototype import sounds
+from stonereader.prototype import sounds, window
 from stonereader.prototype.cards import Cards
 from stonereader.services._hs_install import detect_install
 from tests.fake_sounds import Clip, read_bundles, write_hearthstone
@@ -20,7 +23,13 @@ CARDS = Cards(
         {"id": "AT_041", "name": "Wild Knight", "type": "MINION", "collectible": True},
         {"id": "AT_041t", "name": "Wild Knight", "type": "MINION"},
         {"id": "A_BOSS", "name": "Wild Knight", "type": "MINION"},
-        {"id": "CORE_AT_041", "name": "Wild Knight", "type": "MINION"},
+        {"id": "TB_KNIGHT", "name": "Wild Knight", "type": "MINION"},
+        {
+            "id": "CORE_AT_041",
+            "name": "Wild Knight",
+            "type": "MINION",
+            "collectible": True,
+        },
         {"id": "BG_KNIGHT", "name": "Wild Knight", "type": "MINION", "dbfId": 7},
         {
             "id": "BG_KNIGHT_G",
@@ -31,8 +40,23 @@ CARDS = Cards(
         {"id": "EDR_001", "name": "Hopeful Dryad", "type": "MINION"},
         {"id": "CORE_EDR_001", "name": "Babbling Bookcase", "type": "MINION"},
         {"id": "HERO_08", "name": "Jaina", "type": "HERO"},
-        {"id": "HERO_01a", "name": "Magni", "type": "HERO"},
-        {"id": "TB_BaconShopBob_SKIN_M", "name": "Magni", "type": "HERO"},
+        *(
+            {"id": card_id, "name": name, "type": "HERO", "artist": artist, **more}
+            for name, artist, more, *ids in (
+                (
+                    "Kerrigan",
+                    "Wayne Wu",
+                    {"collectible": True},
+                    "HERO_10aw",
+                    "HERO_05az",
+                ),
+                ("Lady Vashj", "James Ryman", {"collectible": True}, "HERO_02e"),
+                ("Lady Vashj", "James Ryman", {}, "BTA_BOSS_24h", "BG23_HERO_304"),
+                ("Deathwing", "James Ryman", {"collectible": True}, "HERO_01c"),
+                ("Deathwing", "Mooncolony", {"collectible": True}, "HERO_01bn"),
+            )
+            for card_id in ids
+        ),
         {"id": "CS2_029", "name": "Fireball", "type": "SPELL"},
     ]
 )
@@ -93,7 +117,7 @@ def test_a_clip_is_only_for_the_longest_card_id_in_its_name(
     write_hearthstone(
         program_files,
         "VO_EDR_001_Female_Dryad_Attack_01",
-        "HeroSkin_HopefulDryad_EDR_001_Death_Sound",
+        "HeroSkin_HopefulDryad_EDR_001 _Death_Sound",
         "VO_CORE_EDR_001_Male_Bookcase_Play_01",
         "VO_EDR_001a_Female_Dryad_Trigger_01",
         # A skin that's newer than the card data.
@@ -114,22 +138,39 @@ def test_a_card_without_its_own_sounds_has_those_of_the_one_it_copies(
         "AT_041_Play",
         "AT_041_Death",
         "BG_KNIGHT_Attack",
-        "VO_TB_BaconShopBob_SKIN_M_Male_Dwarf_Triple_01",
     )
 
-    assert find("CORE_AT_041") == ["Play", "Death"]
+    assert find("CORE_AT_041") == find("TB_KNIGHT") == ["Play", "Death"]
     assert find("AT_041t") == ["Trigger"]
     # A golden minion says which one it copies, and it isn't the one you can collect.
     assert find("BG_KNIGHT_G") == ["Attack"]
-    # A bartender only shares a name.
-    assert find("HERO_01a") == ["No sounds found for Magni"]
+
+
+def test_a_card_has_no_sounds_from_another_that_only_shares_its_name(
+    program_files: Path,
+) -> None:
+    write_hearthstone(
+        program_files,
+        "AT_041t_Play",
+        "VO_HERO_10aw_Attack",
+        "VO_BTA_BOSS_24h_Attack",
+        "VO_HERO_01bn_Attack",
+    )
+
+    # Kerrigan has a skin for each of several classes.
+    assert find("HERO_05az") == ["Attack"]
+    # The others are a boss, a tavern hero, another skin and a token.
+    assert find("HERO_02e") == ["No sounds found for Lady Vashj"]
+    assert find("BG23_HERO_304") == ["No sounds found for Lady Vashj"]
+    assert find("HERO_01c") == ["No sounds found for Deathwing"]
+    assert find("AT_041") == ["No sounds found for Wild Knight"]
 
 
 def test_each_of_a_rows_cards_says_what_it_has(program_files: Path) -> None:
     write_hearthstone(program_files, "AT_041_Play", "AT_041_Attack")
 
-    assert find("CS2_029") == ["No sounds found for Fireball"]
-    assert find("AT_041", "CS2_029", "AT_041") == [
+    # The last is another printing of the first.
+    assert find("AT_041", "CS2_029", "CORE_AT_041") == [
         "Wild Knight: Play",
         "Wild Knight: Attack",
         "No sounds found for Fireball",
@@ -218,6 +259,49 @@ def test_finding_that_was_stopped_is_not_taken_for_everything(
 
     assert not (program_files / "index").exists()
     assert find("AT_041") == ["Play", "Attack"]
+
+
+class _AtOnce:
+    """A thread that's done as soon as it starts."""
+
+    def __init__(self, target: Callable[..., None], args: Any, daemon: bool) -> None:
+        self.start = lambda: target(*args)
+
+
+@pytest.mark.parametrize("decoded", [b"a sound", OSError("it's gone")])
+def test_a_sound_that_is_ready_just_after_its_list_closed_stays_silent(
+    decoded: bytes | OSError, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    happened: list[object] = []
+
+    def decode(_sound: sounds.Sound) -> bytes:
+        if isinstance(decoded, OSError):
+            raise decoded
+        return decoded
+
+    for name, stand_in in {
+        "find": lambda *_args: [sounds.Sound("Play", "bundle", "clip")],
+        "warm_up": lambda: None,
+        "decode": decode,
+        "play": happened.append,
+        "stop": lambda: happened.append("stop"),
+    }.items():
+        monkeypatch.setattr(sounds, name, stand_in)
+    threads = SimpleNamespace(Thread=_AtOnce, Event=Event)
+    monkeypatch.setattr(window, "threading", threads)
+    monkeypatch.setattr(wx, "MessageBox", lambda text, *_, **__: happened.append(text))
+    app = wx.App()
+    # It's never shown, and its window hasn't gone until the app is idle.
+    frame = window._SoundsFrame(wx.Frame(None), ())
+    app.ProcessPendingEvents()
+    play = frame.GetDefaultItem()
+    play.GetEventHandler().ProcessEvent(wx.CommandEvent(wx.wxEVT_BUTTON, play.GetId()))
+
+    frame.Close()
+    app.ProcessPendingEvents()
+
+    assert happened == ["stop", "stop"]
+    app.Destroy()
 
 
 @pytest.mark.slow_audio

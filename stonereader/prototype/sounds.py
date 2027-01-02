@@ -102,8 +102,9 @@ def _named(clip: str, every_id: set[str]) -> tuple[str, str]:
     """Return the longest card id in a clip's name, and what comes after it.
 
     "VO_CORE_EDR_001_Male_Bookcase_Play_01" has EDR_001 in it, which is another card.
+    Some names have a stray space, as in "TRL_542 _Oondasta_Play".
     """
-    words = clip.split("_")
+    words = [word.strip() for word in clip.split("_")]
     for size in range(len(words), 0, -1):
         for start in range(len(words) - size + 1):
             card_id = "_".join(words[start : start + size]).casefold()
