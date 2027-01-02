@@ -35,7 +35,6 @@ _MODES: dict[int, str] = {
 }
 BATTLEGROUNDS = {mode for mode in GameType if "BATTLEGROUNDS" in mode.name}
 _DUOS = {mode for mode in BATTLEGROUNDS if "DUO" in mode.name}
-NO_PLAYS = "Hearthstone's log has no plays for this game."
 _COUNTED = (GameType.GT_RANKED, GameType.GT_CASUAL)
 _RESULTS: dict[int, str] = {
     PlayState.WON: "Won",
@@ -144,7 +143,8 @@ def read_game(log: GameLog, cards: Cards) -> GamePage:
         )
     rows = tell(log.trees, table)
     if not rows:
-        rows = [Row(NO_PLAYS, NO_PLAYS)]
+        text = "Hearthstone's log has no plays for this game."
+        rows = [Row(text, text)]
     result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
     turns = table.players[True].tag(GameTag.TURN)
     mode = _MODES.get(log.game_type, "Other mode")

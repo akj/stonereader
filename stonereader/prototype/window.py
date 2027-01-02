@@ -104,7 +104,7 @@ class _List(wx.ListBox):
             wx.NOT_FOUND,
             _user32.SendMessageW(handle, _LB_GETCARETINDEX, 0, 0),
         ):
-            self.SetSelection(row)
+            self.select(row)
 
     def _thaw(self) -> None:
         if self:
@@ -477,7 +477,7 @@ class MainFrame(wx.Frame):
             threading.Thread(target=self._read_files, args=args, daemon=True).start()
 
     def _read_files(self, paths: list[Path], library: Library) -> None:
-        opened: list[Page] = []
+        opened: list[GamePage] = []
         problems = []
         for path in paths:
             try:
@@ -491,9 +491,11 @@ class MainFrame(wx.Frame):
                 problems.append(f"StoneReader could not open {path.name}: {exc}.")
         wx.CallAfter(self._show_opened, opened, problems)
 
-    def _show_opened(self, opened: list[Page], problems: list[str]) -> None:
+    def _show_opened(self, opened: list[GamePage], problems: list[str]) -> None:
         if not self:
             return
+        # You may have removed one while the rest were being read.
+        opened = [page for page in opened if page.file and page.file.exists()]
         self.games.add(*opened)
         if opened:
             self.games.go_to(opened[0])

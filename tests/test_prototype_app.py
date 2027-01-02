@@ -324,7 +324,8 @@ def test_replay_files_open_stay_and_can_be_removed(tmp_path: Path) -> None:
     run(tmp_path, _open_replays, ("-c", _WITH_FILES, *map(str, files)))
 
     assert all(file.exists() for file in files)
-    [_kept] = (tmp_path / "home" / ".stonereader" / "files").iterdir()
+    kept = (tmp_path / "home" / ".stonereader" / "files").iterdir()
+    assert sum(len(file.name) == 32 for file in kept) == 1
 
 
 def _look_at_their_hand(session: Path, app: App) -> None:

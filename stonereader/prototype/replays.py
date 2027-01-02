@@ -17,18 +17,21 @@ from codecs import BOM_UTF8
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
-from threading import Lock
+from typing import Any
 from xml.etree import ElementTree
 
-from hearthstone.enums import GameTag
+from hearthstone.enums import BlockType, GameTag, PlayState
+from hslog.packets import Block, TagChange
 from hsreplay.document import HSReplayDocument
 
 from stonereader.prototype.cards import Cards
 from stonereader.prototype.files import old_app
-from stonereader.prototype.games import NO_PLAYS, GamePage, read_game
+from stonereader.prototype.games import GamePage, read_game
 from stonereader.prototype.logs import GameLog, lone_game
-from stonereader.prototype.pages import notice
+from stonereader.prototype.pages import Page, notice
+from stonereader.prototype.table import walk
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +46,16 @@ class Replays:
     def __init__(self, home: Path) -> None:
         self._home = home
         self._folder = home / "files"
-        self._lock = Lock()
 
-    def load(self, cards: Cards) -> Iterator[GamePage]:
-        for path in self._kept():
+    def load(self, cards: Cards) -> Iterator[Page]:
+        try:
+            self._bring_over()
+        except Exception as exc:
+            logger.exception("could not bring over the old app's games")
+            yield notice(f"StoneReader could not bring over your old games: {exc}")
+        # Something else put there isn't a copy, which Remove would delete.
+        kept = [each for each in self._folder.iterdir() if _COPY.fullmatch(each.name)]
+        for path in kept:
             try:
                 yield _page(path, cards)
             except FileNotFoundError:  # You've removed it since.
@@ -59,9 +68,10 @@ class Replays:
 
     def open(self, path: Path, cards: Cards) -> GamePage:
         """Read a game from a file and keep it. Without a game it raises ValueError."""
-        self._kept()  # The old app's come first, or they never would.
+        self._folder.mkdir(parents=True, exist_ok=True)
         copy = self._folder / _name(path)
-        is_kept = copy.exists()
+        # A copy that was damaged since has another name by now.
+        is_kept = copy.exists() and _name(copy) == copy.name
         try:
             page = _page(copy if is_kept else path, cards)
         except OSError:
@@ -77,24 +87,24 @@ class Replays:
         """Delete a copy. The file it came from isn't touched."""
         file.unlink()
 
-    def _kept(self) -> list[Path]:
-        with self._lock:
-            if not self._folder.exists():
-                self._bring_over()
-        # A file someone else put there isn't a copy, which Remove deletes.
-        return [each for each in self._folder.iterdir() if _COPY.fullmatch(each.name)]
-
     def _bring_over(self) -> None:
         """Copy the games the old app saved, once. Then you can remove them too."""
-        partial = self._folder.with_name(f"{self._folder.name}.partial")
-        partial.mkdir(parents=True, exist_ok=True)
+        self._folder.mkdir(parents=True, exist_ok=True)
+        done = self._folder / "old games are here"
+        if done.exists():
+            return
+        is_done = True
         for (saved,) in old_app(self._home, "SELECT file_path FROM replays"):
             path = Path(saved)
             try:
-                _copy(path, partial / _name(path))
-            except OSError:  # One file that's gone mustn't keep the rest away.
+                _copy(path, self._folder / _name(path))
+            except FileNotFoundError:
+                logger.warning("the old app's %s is gone", path)
+            except OSError:  # Another program may have it open, so try next time.
                 logger.exception("could not bring over %s", path)
-        partial.replace(self._folder)
+                is_done = False
+        if is_done:
+            done.touch()
 
 
 def _name(path: Path) -> str:
@@ -123,11 +133,23 @@ def _page(path: Path, cards: Cards) -> GamePage:
     seeds = [dict(tree.packets[0].tags).get(GameTag.GAME_SEED) for tree in log.trees]
     if len(seeds) > 1 and (None in seeds or len({*seeds}) > 1):
         raise ValueError("more than one game in a file")
-    page = read_game(log, cards)
     # A file that's cut short can still start like a game.
-    if page.rows[0].text == NO_PLAYS:
-        raise ValueError(NO_PLAYS)
+    if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
+        raise ValueError("nothing happens in this game")
+    page = read_game(log, cards)
     return replace(page, title=f"From a file, {page.title}", file=path)
+
+
+def _is_news(packet: Any) -> bool:
+    """Return whether someone plays a card, attacks or ends the game here."""
+    return any(
+        each.type in (BlockType.PLAY, BlockType.ATTACK)
+        if isinstance(each, Block)
+        else isinstance(each, TagChange)
+        and each.tag == GameTag.PLAYSTATE
+        and each.value in (PlayState.WON, PlayState.LOST, PlayState.TIED)
+        for each in walk(packet)
+    )
 
 
 def _read_log(path: Path) -> GameLog:

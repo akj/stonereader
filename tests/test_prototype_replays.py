@@ -14,9 +14,12 @@ import pytest
 from hslog import LogParser
 from hsreplay.document import HSReplayDocument
 
+from stonereader.prototype import replays
+from stonereader.prototype.games import GamePage
 from stonereader.prototype.logs import _read_line
 from stonereader.prototype.replays import Replays
 from tests.test_prototype import CARDS, REWIND, WIN, play
+from tests.test_prototype_decks import BATTLEGROUNDS
 
 TITLE = (
     "From a file, Won against Death Knight, Warrior, 9 turns, Ranked Wild, "
@@ -101,8 +104,8 @@ def _another_zip(path: Path) -> Path:
 
 
 TWO = REWIND + WIN
-# It stops right where the first thing would happen.
-START = WIN[: WIN.index("\n", WIN.index("BLOCK_START")) + 1]
+# It stops right where the first card would be played.
+START = WIN[: WIN.index("BLOCK_START BlockType=PLAY")]
 DAMAGED: dict[str, Callable[[Path], Path]] = {
     "no game": _xml(""),
     "an empty game": _xml("<Game/>"),
@@ -110,6 +113,10 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "another ZIP": _another_zip,
     "an empty log": lambda path: hdtreplay(path, ""),
     "only the start": lambda path: hdtreplay(path, START),
+    "only the start, twice": lambda path: hdtreplay(path, START + START),
+    "only the start of Battlegrounds": lambda path: hdtreplay(
+        path, BATTLEGROUNDS[: BATTLEGROUNDS.index("BlockType=PLAY")]
+    ),
     "two games": lambda path: hdtreplay(path, TWO),
     "two games without seeds": lambda path: hdtreplay(
         path, TWO.replace("tag=GAME_SEED", "tag=TURN")
@@ -136,10 +143,11 @@ def test_a_game_removed_while_the_others_load_is_skipped(tmp_path: Path) -> None
     loading = Replays(tmp_path).load(CARDS)
     first = next(loading)
     [next_one, _last] = [
-        each.file for each in Replays(tmp_path).load(CARDS) if each != first
+        each for each in Replays(tmp_path).load(CARDS) if each != first
     ]
-    assert next_one
-    next_one.unlink()
+    assert isinstance(next_one, GamePage)
+    assert next_one.file
+    next_one.file.unlink()
 
     assert [page.title for page in loading] == [TITLE]
 
@@ -152,21 +160,63 @@ def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) ->
     assert page.title.endswith("January 3, 2:45 AM")
 
 
+def test_an_old_game_another_program_has_open_comes_along_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _old_app(tmp_path, hsreplay(tmp_path / "saved.hsreplay", WIN))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(replays, "_copy", _refused)
+        assert kept(tmp_path) == []
+
+    assert kept(tmp_path) == [TITLE]
+
+
+def _refused(*_paths: Path) -> None:
+    raise PermissionError
+
+
+def test_a_damaged_old_database_says_so_and_files_still_open(tmp_path: Path) -> None:
+    (tmp_path / "stonereader.db").write_bytes(b"not a database, whatever its name" * 9)
+    file = hdtreplay(tmp_path / "file", WIN)
+
+    Replays(tmp_path).open(file, CARDS)
+
+    [problem, game] = kept(tmp_path)
+    assert problem.startswith("StoneReader could not bring over your old games: ")
+    assert game == TITLE
+
+
+def test_a_damaged_copy_is_mended_by_opening_the_file_again(tmp_path: Path) -> None:
+    file = hdtreplay(tmp_path / "file", WIN)
+    copy = Replays(tmp_path).open(file, CARDS).file
+    assert copy
+    copy.write_bytes(b"damaged")
+
+    Replays(tmp_path).open(file, CARDS)
+
+    assert kept(tmp_path) == [TITLE]
+
+
+def _old_app(home: Path, *saved: Path) -> None:
+    with sqlite3.connect(home / "stonereader.db") as database:
+        database.execute("CREATE TABLE replays (file_path TEXT)")
+        database.executemany(
+            "INSERT INTO replays VALUES (?)", [(str(path),) for path in saved]
+        )
+    database.close()
+
+
 def test_the_old_apps_games_come_along_and_its_files_stay(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     saved = hsreplay(home / "saved.hsreplay", WIN)
-    with sqlite3.connect(home / "stonereader.db") as database:
-        database.execute("CREATE TABLE replays (file_path TEXT)")
-        gone = home / "moved" / "gone.hsreplay"
-        database.executemany(
-            "INSERT INTO replays VALUES (?)", [(str(saved),), (str(gone),)]
-        )
-    database.close()
+    _old_app(home, saved, home / "moved" / "gone.hsreplay")
     before = saved.read_bytes()
 
     [game] = Replays(home).load(CARDS)
     assert game.title == TITLE
+    assert isinstance(game, GamePage)
     assert game.file
     Replays(home).remove(game.file)
 
