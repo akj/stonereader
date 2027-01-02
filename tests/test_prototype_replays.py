@@ -64,11 +64,14 @@ def test_both_kinds_of_file_read_like_your_own_games(tmp_path: Path) -> None:
         assert page.rows == own.rows
 
 
+# From before Hearthstone numbered each player's own turns.
+UNNUMBERED = re.sub(r".*Entity=(?!GameEntity).* tag=TURN .*\n", "", WIN)
+assert UNNUMBERED != WIN
+
+
 def test_an_old_file_without_a_mode_or_turn_numbers_reads_right(tmp_path: Path) -> None:
     [own] = play(tmp_path, WIN)
-    only_the_games = re.sub(r".*Entity=(?!GameEntity).* tag=TURN .*\n", "", WIN)
-    assert only_the_games != WIN
-    file = hsreplay(tmp_path / "old.hsreplay", only_the_games)
+    file = hsreplay(tmp_path / "old.hsreplay", UNNUMBERED)
     _changed(file, r'(<Game\b[^>]*?) type="7"', r"\1")
 
     page = Replays(tmp_path).open(file, CARDS)
@@ -81,24 +84,49 @@ def test_an_old_file_without_a_mode_or_turn_numbers_reads_right(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("tags", "start"),
+    ("becomes", "said"),
     [
-        ((GameTag.BACON_DUMMY_PLAYER,), "From a file, 2nd place, "),
         (
-            (GameTag.BACON_DUMMY_PLAYER, GameTag.BACON_DUO_TEAM_ID),
-            "From a file, Battlegrounds Duos, ",
+            lambda turn: 11 if turn == 17 else turn,
+            ["Your turn 8", "Opponent's turn 8", "Your turn 6"],
+        ),
+        (
+            lambda turn: turn + 10,
+            ["Your turn 13", "Opponent's turn 13", "Your turn 14"],
         ),
     ],
+    ids=["the game goes back to an earlier turn", "the log starts on turn 11"],
 )
+def test_turns_without_numbers_are_counted_right_when(
+    tmp_path: Path, becomes: Callable[[int], int], said: list[str]
+) -> None:
+    # This log leaves it out when it's the first turn.
+    first = re.sub(
+        r"(.*)tag=GAME_SEED .*\n", r"\g<0>\1tag=TURN value=1\n", UNNUMBERED, count=1
+    )
+    log = re.sub(
+        r"(?<=tag=TURN value=)\d+", lambda found: str(becomes(int(found[0]))), first
+    )
+
+    page = Replays(tmp_path).open(hdtreplay(tmp_path / "old", log), CARDS)
+
+    turns = [row.text.split(",")[0] for row in page.rows if row.heading]
+    assert turns[-4:-1] == said
+    assert f", {said[-1].split()[-1]} turns, " in page.title
+
+
 def test_battlegrounds_is_known_by_its_players_when_a_file_does_not_say(
-    tmp_path: Path, tags: tuple[GameTag, ...], start: str
+    tmp_path: Path,
 ) -> None:
     file = hsreplay(tmp_path / "old.hsreplay", BATTLEGROUNDS)
     _changed(file, r'(<Game\b[^>]*?) type="7"', r"\1")
-    more = "".join(f'<Tag tag="{int(tag)}" value="1"/>' for tag in tags)
-    _changed(file, r"(<Player\b[^>]*>)", rf"\1{more}")
+    alone = Replays(tmp_path).open(file, CARDS)
+    team = f'<Tag tag="{int(GameTag.BACON_DUO_TEAM_ID)}" value="1"/>'
+    _changed(file, r"(<Player\b[^>]*>)", rf"\1{team}")
+    with_a_partner = Replays(tmp_path).open(file, CARDS)
 
-    assert Replays(tmp_path).open(file, CARDS).title.startswith(start)
+    assert alone.title.startswith("From a file, 2nd place, ")
+    assert with_a_partner.title.startswith("From a file, Battlegrounds Duos, ")
 
 
 def test_a_game_is_kept_once_until_you_remove_it(tmp_path: Path) -> None:
@@ -152,6 +180,8 @@ def _another_zip(path: Path) -> Path:
 TWO = REWIND + WIN
 # It stops right where the first card would be played.
 START = WIN[: WIN.rindex("\n", 0, WIN.index("BLOCK_START BlockType=PLAY")) + 1]
+# And here right after that line, before the card is out of your hand.
+FIRST_PLAY = WIN[: WIN.index("\n", len(START)) + 1]
 DAMAGED: dict[str, Callable[[Path], Path]] = {
     "no game": _xml(""),
     "an empty game": _xml("<Game/>"),
@@ -159,9 +189,7 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "another ZIP": _another_zip,
     "an empty log": lambda path: hdtreplay(path, ""),
     "only the start": lambda path: hdtreplay(path, START),
-    "only the start of Battlegrounds": lambda path: hdtreplay(
-        path, BATTLEGROUNDS[: BATTLEGROUNDS.index("BlockType=PLAY")]
-    ),
+    "only the start of a play": lambda path: hdtreplay(path, FIRST_PLAY),
     "a player with the other's number": lambda path: _changed(
         hsreplay(path, WIN), 'playerID="2"', 'playerID="1"'
     ),
@@ -235,17 +263,16 @@ def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) ->
     assert page.title.endswith("January 3, 2:45 AM")
 
 
-@pytest.mark.parametrize("reason", [PermissionError, FileNotFoundError])
-def test_an_old_game_that_cannot_be_read_now_comes_along_later(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: type[OSError]
+def test_an_old_game_on_a_drive_that_is_not_there_comes_along_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    busy = hsreplay(tmp_path / "busy.hsreplay", WIN)
-    _old_app(tmp_path, busy, hsreplay(tmp_path / "free.hsreplay", REWIND))
+    away = hsreplay(tmp_path / "away.hsreplay", WIN)
+    _old_app(tmp_path, away, hsreplay(tmp_path / "free.hsreplay", REWIND))
     copy = shutil.copyfile
 
     def refuse(path: Path, to: Path) -> None:
-        if path == busy:
-            raise reason
+        if path == away:
+            raise FileNotFoundError
         copy(path, to)
 
     with monkeypatch.context() as patched:

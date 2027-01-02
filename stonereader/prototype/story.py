@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -93,7 +92,6 @@ class _Story:
         self.opened = False
         self.conceded: bool | None = None
         self.finished = False
-        self.turns = Counter[bool]()
 
     # Reading packets
 
@@ -339,11 +337,9 @@ class _Story:
     def _turn(self) -> None:
         table = self.table
         mine = bool(table.players[True].tag(GameTag.CURRENT_PLAYER))
-        self.turns[mine] += 1
-        # Hearthstone didn't always count each player's turns.
-        turn = table.players[mine].tag(GameTag.TURN) or self.turns[mine]
+        table.start_turn(mine)
         text = (
-            f"{'Your' if mine else "Opponent's"} turn {turn}, "
+            f"{'Your' if mine else "Opponent's"} turn {table.turn(mine)}, "
             f"{table.mana_left(mine)} mana. "
             f"You have {table.life(True)}, opponent has {table.life(False)}"
         )

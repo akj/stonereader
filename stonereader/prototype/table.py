@@ -141,10 +141,17 @@ class Table:
         self.entities: dict[int, Entity] = {}
         self.game = Entity(0)
         self.players: dict[bool, Entity] = {True: Entity(0), False: Entity(0)}
+        # The game's turns that each side has had.
+        self.turns: dict[bool, set[int]] = {True: set(), False: set()}
         # The classes each side began as. Playing a hero card can change it.
         self.classes = {True: "unknown class", False: "unknown class"}
 
     # Reading the table
+
+    def turn(self, mine: bool) -> int:
+        """Return how many turns a player has had, with the one they're in."""
+        # Hearthstone didn't always number each player's own.
+        return self.players[mine].tag(GameTag.TURN) or len(self.turns[mine])
 
     def entity(self, entity: Any) -> Entity:
         number = entity_id(entity)
@@ -220,6 +227,16 @@ class Table:
         return ", ".join(parts)
 
     # Replaying the log
+
+    def start_turn(self, mine: bool) -> None:
+        now = self.game.tag(GameTag.TURN)
+        if not any(self.turns.values()):
+            # A log can start late. Before that, the two of you took turns.
+            self.turns[mine] = {*range(now, 0, -2)}
+            self.turns[not mine] = {*range(now - 1, 0, -2)}
+        # A card or a puzzle can take the game back to an earlier turn.
+        earlier = {turn for turn in self.turns[mine] if turn < now}
+        self.turns[mine] = earlier | {now}
 
     def apply(self, packet: Any) -> list[Fact]:
         """Update the table from one packet that isn't a block."""

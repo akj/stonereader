@@ -177,18 +177,18 @@ def _has_two_players(players: list[Any]) -> bool:
 def _mode(log: GameLog) -> GameType:
     """Tell Battlegrounds by its players, for an older file that doesn't say."""
     players = chain.from_iterable(tree.packets[0].players for tree in log.trees)
-    tags = {tag for player in players for tag, _value in player.tags}
+    tags = {tag for player in players for tag, value in player.tags if value}
     if GameTag.BACON_DUO_TEAM_ID in tags:
         return GameType.GT_BATTLEGROUNDS_DUO
-    if GameTag.BACON_DUMMY_PLAYER in tags:
+    if GameTag.PLAYER_TECH_LEVEL in tags:
         return GameType.GT_BATTLEGROUNDS
     return GameType.GT_UNKNOWN
 
 
 def _is_news(packet: Any) -> bool:
-    """Return whether someone plays a card, attacks or ends the game here."""
+    """Return whether a card is played, an attack is over or the game ends here."""
     return any(
-        each.type in (BlockType.PLAY, BlockType.ATTACK)
+        each.ended and each.type in (BlockType.PLAY, BlockType.ATTACK)
         if isinstance(each, Block)
         else isinstance(each, TagChange)
         and each.tag == GameTag.PLAYSTATE

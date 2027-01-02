@@ -147,10 +147,7 @@ def read_game(log: GameLog, cards: Cards) -> GamePage:
         text = "Hearthstone's log has no plays for this game."
         rows = [Row(text, text)]
     result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
-    # Hearthstone didn't always count each player's turns.
-    turns = table.players[True].tag(GameTag.TURN) or sum(
-        row.text.startswith("Your turn ") for row in rows
-    )
+    turns = table.turn(True)
     mode = _MODES.get(log.game_type, "Other mode")
     if log.game_type in _COUNTED:
         mode = f"{mode} {FORMATS.get(log.format_type, '')}".strip()
