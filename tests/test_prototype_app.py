@@ -52,10 +52,14 @@ fake_sounds.use(Path(sys.argv[1]))
 __main__.main()
 """
 
-# Windows plays a sound with its own message box, and a hidden desktop may not stop it.
-# These have the same buttons, and give the focus back before they return as it does.
+# A hidden desktop doesn't keep everything from you, so every test starts with this.
+# Windows plays a sound with its own message box. These have the same buttons, and give
+# the focus back before they return as it does. Hotkeys and the clipboard are shared by
+# every desktop, and the app holds one of them from the start.
 _QUIETLY = """
 import wx
+from stonereader.prototype import keys, window
+from tests import fake_hotkeys
 
 def ask(text, title, style=wx.OK, parent=None):
     before = wx.Window.FindFocus()
@@ -66,7 +70,17 @@ def ask(text, title, style=wx.OK, parent=None):
         before.SetFocus()
     return wx.YES if answer == wx.ID_YES else wx.NO
 
+class Windows(fake_hotkeys.Windows):
+    real = keys._user32
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+def refuse(*_):
+    raise AssertionError("that's your own clipboard")
+
 wx.MessageBox = ask
+keys._user32 = Windows()
+window._copied = window._copy = refuse
 """
 
 _AS_USUAL = """
@@ -77,8 +91,7 @@ runpy.run_module("stonereader.prototype", run_name="__main__")
 
 
 # The app as if Hearthstone were in front, which only your own desktop can have. What
-# it asks Windows to bring forward is written down. A hotkey is taken from every
-# desktop, so this only pretends to take yours.
+# it asks Windows to bring forward is written down.
 _IN_GAME = """
 import sys
 from pathlib import Path
@@ -91,8 +104,6 @@ real = keys._user32
 class Windows:
     def __getattr__(self, name):
         return getattr(real, name)
-    def RegisterHotKey(self, *_how):
-        return True
     def GetForegroundWindow(self):
         return 777
     def SetForegroundWindow(self, window):
@@ -106,7 +117,7 @@ __main__.main()
 """
 
 
-# Every desktop shares one clipboard, which is yours. This one is a file.
+# The clipboard is a file here.
 _WITH_A_CLIPBOARD = """
 import sys
 from pathlib import Path
