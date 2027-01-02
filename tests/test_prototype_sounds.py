@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import struct
+import wave
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -13,8 +15,9 @@ from typing import Any
 import pytest
 import wx
 
-from stonereader.prototype import sounds, window
+from stonereader.prototype import settings, sounds, window
 from stonereader.prototype.cards import Cards
+from stonereader.prototype.settings import Settings
 from stonereader.services._hs_install import detect_install
 from tests.fake_sounds import Clip, read_bundles, write_hearthstone
 
@@ -71,6 +74,7 @@ CARDS = Cards(
 def program_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("ProgramFiles", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setattr(settings, "PATH", tmp_path / "preferences.json")
     monkeypatch.setattr(sounds, "INDEX_DIR", tmp_path / "index")
     monkeypatch.setattr(sounds, "_unity", read_bundles)
     return tmp_path
@@ -213,6 +217,57 @@ def test_a_row_without_a_card_and_a_computer_without_hearthstone_say_so(
     assert find("AT_041") == missing
 
 
+def test_sounds_come_from_the_install_in_use_and_no_other(
+    program_files: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sounds, "_wav", lambda clip: clip)
+    install = write_hearthstone(program_files, "AT_041_Play")
+    assert find("AT_041") == ["Play"]
+
+    # Another of the same version is found first, but it's only half installed.
+    write_hearthstone(program_files / "x86", "AT_041_Death")
+    monkeypatch.setenv("ProgramFiles(x86)", str(program_files / "x86"))
+    assert find("AT_041") == ["Death"]
+
+    settings.save(Settings(folder=str(install).upper()))
+    [play] = sounds.find(CARDS.about("AT_041"), Event())
+    assert sounds.decode(play) == b"AT_041_Play"
+    # Each was only listed once.
+    assert len([*(program_files / "index").iterdir()]) == 2
+
+    # The list may still be open when you choose another folder.
+    settings.save(Settings())
+    with pytest.raises(FileNotFoundError, match="Close this list and open it again"):
+        sounds.decode(play)
+    settings.save(Settings(folder=str(install)))
+
+    (install / "Hearthstone_Data" / "globalgamemanagers").unlink()
+
+    gone = f"Sounds come from Hearthstone, which isn't in {install}"
+    assert find("AT_041") == [gone]
+    with pytest.raises(FileNotFoundError, match="^Sounds come from Hearthstone, "):
+        sounds.decode(play)
+
+
+def test_the_volume_makes_every_sample_quieter_by_its_square(
+    program_files: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_hearthstone(program_files, "AT_041_Play")
+    recorded = BytesIO()
+    with wave.open(recorded, "wb") as sound:
+        sound.setparams((2, 2, 44_100, 0, "NONE", ""))
+        sound.writeframes(struct.pack("<4h", 32_767, -32_768, 400, -3))
+    monkeypatch.setattr(sounds, "_wav", lambda _clip: recorded.getvalue())
+    [play] = sounds.find(CARDS.about("AT_041"), Event())
+    assert sounds.decode(play) == recorded.getvalue()
+
+    for volume, samples in ((50, (8191, -8192, 100, 0)), (0, (0, 0, 0, 0))):
+        settings.save(Settings(volume=volume))
+        with wave.open(BytesIO(sounds.decode(play))) as sound:
+            assert sound.getparams()[:4] == (2, 2, 44_100, 2)
+            assert struct.unpack("<4h", sound.readframes(2)) == samples
+
+
 def test_bundles_are_read_once_for_each_version_of_hearthstone(
     program_files: Path,
 ) -> None:
@@ -221,9 +276,8 @@ def test_bundles_are_read_once_for_each_version_of_hearthstone(
     write_hearthstone(program_files, "AT_041_Attack")
     assert find("AT_041") == ["Play"]
 
-    # The app before this one wrote these too, so neither has to wait for the other.
     [index] = (program_files / "index").iterdir()
-    assert index.name == "audio_index_b19f8edae2ee6c22.json"
+    assert index.name.startswith("audio_index_b19f8edae2ee6c22_")
     bundle = "Data/Win/playsound_base_enus-0.unity3d"
     assert json.loads(index.read_bytes()) == {
         "schema": 1,
@@ -241,14 +295,8 @@ def test_bundles_are_read_once_for_each_version_of_hearthstone(
 
 def test_no_sounds_at_all_are_looked_for_again(program_files: Path) -> None:
     write_hearthstone(program_files)
-    index = program_files / "index" / "audio_index_b19f8edae2ee6c22.json"
-
     assert find("AT_041") == ["No sounds found for Wild Knight"]
-    assert not index.exists()
 
-    # The app before this one saved that too.
-    index.parent.mkdir()
-    index.write_text('{"schema": 1, "build": "b19f8edae2ee6c22", "clips": []}')
     write_hearthstone(program_files, "AT_041_Play")
     assert find("AT_041") == ["Play"]
 
@@ -334,6 +382,7 @@ def test_the_real_hearthstone_has_sounds_to_decode(
 ) -> None:
     if detect_install() is None:
         pytest.skip("Hearthstone isn't installed here")
+    monkeypatch.setattr(settings, "PATH", tmp_path / "preferences.json")
     monkeypatch.setattr(sounds, "INDEX_DIR", tmp_path)
     leeroy = {"id": "EX1_116", "name": "Leeroy Jenkins", "type": "MINION"}
 

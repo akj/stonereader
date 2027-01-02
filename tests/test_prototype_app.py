@@ -10,12 +10,14 @@ import shutil
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 
 from hearthstone.deckstrings import write_deckstring
 from hearthstone.enums import FormatType
 
+from stonereader.prototype.settings import Settings
 from tests.fake_sounds import write_hearthstone
 from tests.hidden_desktop import (
     App,
@@ -25,6 +27,7 @@ from tests.hidden_desktop import (
     ENTER,
     ESCAPE,
     F5,
+    PAGE_DOWN,
     SHIFT,
     TAB,
     UP,
@@ -33,6 +36,7 @@ from tests.hidden_desktop import (
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prototype"
 SOUNDS = ord("L")
+_SESSION = "Hearthstone_2026_01_02_21_00_00"
 
 # The app with nothing to hear it by. What would play is written down.
 _SILENT = """
@@ -117,9 +121,13 @@ def run(
     script: Callable[[Path, App], None],
     args: tuple[str, ...] = ("-c", _AS_USUAL),
     until: bytes | None = None,
+    program_files: str = "",
 ) -> None:
-    """Start the app with one game played, and one deck to play it with."""
-    session = tmp_path / "Hearthstone" / "Logs" / "Hearthstone_2026_01_02_21_00_00"
+    """Start the app with one game played, and one deck to play it with.
+
+    Hearthstone is in Program Files, unless that's another folder.
+    """
+    session = tmp_path / "Hearthstone" / "Logs" / _SESSION
     session.mkdir(parents=True)
     log = gzip.decompress((FIXTURES / "ranked_win.log.gz").read_bytes())
     (session / "Power.log").write_bytes(log[: log.index(until)] if until else log)
@@ -139,11 +147,23 @@ def run(
     )
     # Written just now, so it counts as downloaded today.
     home = tmp_path / "home"
-    (home / ".stonereader").mkdir(parents=True)
+    (home / ".stonereader").mkdir(parents=True, exist_ok=True)
     (home / ".stonereader" / "cards.json").write_text(json.dumps(cards))
-    env = os.environ | {"USERPROFILE": str(home), "PROGRAMFILES(X86)": str(tmp_path)}
+    start(tmp_path, partial(script, session), args, program_files)
+
+
+def start(
+    tmp_path: Path,
+    script: Callable[[App], None],
+    args: tuple[str, ...],
+    program_files: str = "",
+) -> None:
+    """Start the app on what's there already, with message boxes that are silent."""
+    folder = str(tmp_path / program_files)
+    places = {"PROGRAMFILES": folder, "PROGRAMFILES(X86)": folder}
+    env = os.environ | places | {"USERPROFILE": str(tmp_path / "home")}
     run_code, code, *others = args
-    drive([run_code, _QUIETLY + code, *others], env, partial(script, session))
+    drive([run_code, _QUIETLY + code, *others], env, script)
 
 
 def _wait_until(done: Callable[[], bool]) -> None:
@@ -491,14 +511,14 @@ def test_a_cards_sounds_play_only_on_enter_and_stop_with_their_list(
     # 7 is to carry on meanwhile, from memory, without a beep if it can't.
     assert _heard(tmp_path).splitlines() == [
         "stop",
-        "CORE_EX1_606_Play, 7",
+        "CORE_EX1_606_Play, 100%, 7",
         "stop",
-        "CORE_EX1_606_Attack, 7",
+        "CORE_EX1_606_Attack, 100%, 7",
         "stop",
-        "CORE_EX1_606_Death, 7",
+        "CORE_EX1_606_Death, 100%, 7",
         "stop",  # Its list closed.
         "stop",
-        "CORE_EX1_606_Play, 7",
+        "CORE_EX1_606_Play, 100%, 7",
         "stop",  # Everything closed.
     ]
 
@@ -522,7 +542,7 @@ def _look_at_their_hand(session: Path, app: App) -> None:
     # The test ends by closing every window, which mustn't count as Escape.
     asked = session.parents[2] / "asked.txt"
     _wait_until(lambda: "front 777" in asked.read_text())
-    played = "stop\nGAME_005_Play, 7\nstop\n"
+    played = "stop\nGAME_005_Play, 100%, 7\nstop\n"
     _wait_until(lambda: _heard(session.parents[2]) == played)
 
 
@@ -543,3 +563,287 @@ def test_their_hand_opens_over_the_game_and_closing_goes_back(tmp_path: Path) ->
     assert first.startswith("front ")
     assert second.startswith("front ")
     assert back == "front 777"
+
+
+# The app with keys, a voice, a folder picker and sounds that are all pretend. You're in
+# Hearthstone while the file "playing" is there. What's said is written down, and so is
+# each message box.
+_TO_SET_UP = """
+import sys
+import time
+from pathlib import Path
+import wx
+from stonereader.prototype import __main__, keys, settings_window
+from tests import fake_hotkeys, fake_sounds
+
+folder = Path(sys.argv[1])
+fake_sounds.use(folder)
+keys._user32 = fake_hotkeys.Windows(folder=folder)
+settings_window._choose_folder = lambda _parent, _start: str(folder / "Hearthstone")
+load, show = __main__.load_cards, wx.MessageBox
+
+def slowly():
+    while (folder / "wait").exists():
+        time.sleep(0.05)
+    return load()
+
+def say(text):
+    with open(folder / "said.txt", "a") as said:
+        print(text, file=said)
+
+def tell(text, *how, **more):
+    say(text)
+    return show(text, *how, **more)
+
+wx.MessageBox = tell
+__main__.load_cards = slowly
+__main__.in_hearthstone = (folder / "playing").exists
+__main__.speaker = lambda: say
+__main__.main()
+"""
+_DECK, _HAND = "the cards left in your deck", "the cards your opponent holds"
+
+
+def _open_settings(app: App) -> None:
+    app.press_alt("f")
+    app.type("t")
+    app.wait_for(f"Keys to hold for {_DECK}: ")
+
+
+def _refused(folder: Path, app: App) -> str:
+    """Press OK, and close the message that says why not."""
+    app.press(ENTER)
+    app.wait_for("OK")
+    app.press(ENTER)
+    return (folder / "said.txt").read_text().splitlines()[-1]
+
+
+def _held_in_game(folder: Path) -> str:
+    """Go to Hearthstone and back, and return the hotkeys held there."""
+    held = folder / "held.txt"
+    (folder / "playing").touch()
+    _wait_until(lambda: len(held.read_text().split()) == 2)
+    hotkeys = held.read_text()
+    (folder / "playing").unlink()
+    _wait_until(lambda: held.read_text() == "")
+    return hotkeys
+
+
+def _choose_hotkeys(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    file = folder / "home" / ".stonereader" / "preferences.json"
+    damaged = file.read_text()
+    app.wait_for("Won against Death Knight")
+    _open_settings(app)
+    app.press(DOWN)
+    app.press(TAB, SHIFT)
+    app.wait_for("Cancel")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    _open_settings(app)
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    assert file.read_text() == damaged
+    assert _held_in_game(folder) == "Control+Shift+L\nControl+Shift+P"
+
+    _open_settings(app)
+    app.press(TAB)
+    app.wait_for(f"Key to press for {_DECK}: L")
+    app.type("p")
+    assert _refused(folder, app) == (
+        f"Control+Shift+P is already for {_HAND}. "
+        f"Choose another for {_DECK}, or Cancel to keep Control+Shift+L."
+    )
+    app.wait_for(f"Key to press for {_DECK}: P")
+    app.type("d")
+    app.press(TAB, SHIFT)
+    app.wait_for(f"Keys to hold for {_DECK}: Control+Shift")
+    app.press(DOWN)
+    assert _refused(folder, app) == (
+        "Another program has Control+Alt+D. "
+        f"Choose another for {_DECK}, or Cancel to keep Control+Shift+L."
+    )
+    app.wait_for(f"Key to press for {_DECK}: D")
+    assert file.read_text() == damaged
+    app.type("p")
+    app.press(TAB, SHIFT)
+    app.wait_for(f"Keys to hold for {_DECK}: Control+Alt")
+    app.press(UP)
+    app.press(TAB)
+    app.wait_for(f"Key to press for {_DECK}: P")
+    app.press(TAB)
+    app.wait_for(f"Keys to hold for {_HAND}: Control+Shift")
+    app.press(DOWN)
+    app.press(TAB)
+    app.wait_for(f"Key to press for {_HAND}: P")
+    app.type("e")
+    app.press_alt("v")
+    app.wait_for("&Volume of card sounds: 100")
+    app.press(PAGE_DOWN)
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    # The games stay as they are, because the folder did.
+    assert "Loading games" not in app.heard
+    assert (folder / "held.txt").read_text() == ""
+    assert _held_in_game(folder) == "Control+Shift+P\nControl+Alt+E"
+    app.press_alt("h")
+    app.type("k")
+    app.wait_for(f"Control+Shift+P: {_DECK}")
+    app.press(DOWN)
+    app.wait_for(f"Control+Alt+E: {_HAND}")
+
+
+def _reset(app: App) -> None:
+    app.press_alt("p")
+    app.wait_for("&No")
+    app.press_alt("y")
+
+
+def _put_back(folder: Path, app: App) -> None:
+    file = folder / "home" / ".stonereader" / "preferences.json"
+    chosen = {"deck": "Control+Shift+P", "hand": "Control+Alt+E"}
+    app.wait_for("Won against Death Knight")
+    assert _held_in_game(folder) == "Control+Shift+P\nControl+Alt+E"
+    # Another program has yours by now, which doesn't matter while you leave it alone.
+    (folder / "taken.txt").write_text("Control+Alt+E")
+    _open_settings(app)
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    # This time it's one of the usual ones, so neither can go back. That's only said
+    # once the rest is saved, which a folder in the file's place prevents at first.
+    (folder / "taken.txt").write_text("Control+Shift+L")
+    said = folder / "said.txt"
+    _open_settings(app)
+    file.unlink()
+    file.mkdir()
+    _reset(app)
+    app.wait_for("OK")
+    assert "StoneReader could not save your settings: " in said.read_text()
+    assert " stays for " not in said.read_text()
+    app.press(ENTER)
+    app.wait_for(f"Keys to hold for {_DECK}: ")
+    file.rmdir()
+    _reset(app)
+    app.wait_for("OK")
+    app.press(ENTER)
+    app.wait_for("Won against Death Knight")
+    assert said.read_text().splitlines()[-2:] == [
+        f"Another program has Control+Shift+L. Control+Shift+P stays for {_DECK}.",
+        f"Control+Shift+P is already for {_DECK}. Control+Alt+E stays for {_HAND}.",
+    ]
+    assert json.loads(file.read_bytes()) == asdict(Settings(hotkeys=chosen))
+
+    (folder / "taken.txt").write_text("")
+    _open_settings(app)
+    _reset(app)
+    app.wait_for("Won against Death Knight")
+    assert _held_in_game(folder) == "Control+Shift+L\nControl+Shift+P"
+    file.write_text("damaged")
+    _open_settings(app)
+    _reset(app)
+    app.wait_for("Won against Death Knight")
+
+
+def test_hotkeys_you_choose_work_at_once_and_after_a_restart(tmp_path: Path) -> None:
+    home = tmp_path / "home" / ".stonereader"
+    home.mkdir(parents=True)
+    (home / "preferences.json").write_text('{"hotkeys": {"deck": "Con')
+    (tmp_path / "taken.txt").write_text("Control+Alt+D")
+    args = "-c", _TO_SET_UP, str(tmp_path)
+
+    run(tmp_path, _choose_hotkeys, args)
+    start(tmp_path, partial(_put_back, tmp_path), args)
+
+    assert json.loads((home / "preferences.json").read_bytes()) == asdict(Settings())
+
+
+def _choose_a_folder_and_volume(session: Path, app: App) -> None:
+    folder = session.parents[2]
+    said = folder / "said.txt"
+    install = folder / "Hearthstone"
+    # With the settings out of reach, it opens all the same, but not their window.
+    unreadable = app.wait_for("StoneReader can't read your settings right now: ")
+    app.hotkey(1)
+    _wait_until(said.exists)
+    app.press_alt("f")
+    app.type("t")
+    app.wait_for("OK")
+    assert said.read_text().splitlines() == [unreadable, unreadable]
+    app.press(ENTER)
+    app.wait_for(unreadable)
+    (folder / "home" / ".stonereader" / "preferences.json").rmdir()
+    app.press(F5)
+    app.wait_for("Hearthstone has no logs in Program Files, so there's nothing new")
+    app.hotkey(1)
+    _wait_until(lambda: "Program Files" in said.read_text())
+    # Chosen while it's still loading without one, the folder counts all the same.
+    (folder / "wait").touch()
+    app.press(F5)
+    app.wait_for("Loading games")
+    _open_settings(app)
+    app.press_alt("f")
+    label = "Hearthstone's &folder, or empty to find it automatically"
+    app.wait_for(f"{label}: ")
+    app.type(f'"{session}"')
+    _refused(folder, app)
+    app.wait_for(f'{label}: "{session}"')
+    app.press(TAB)
+    app.wait_for("&Browse...")
+    app.press(ENTER)
+    app.press(TAB, SHIFT)
+    app.wait_for(f"{label}: {install}")
+    app.press_alt("v")
+    app.wait_for("&Volume of card sounds: 100")
+    app.press(PAGE_DOWN)
+    app.press(DOWN)
+    app.press(DOWN)
+    app.press(UP)
+    app.press(TAB)
+    app.wait_for("&Put everything back to normal")
+    app.press(TAB, SHIFT)
+    app.wait_for("&Volume of card sounds: 89")
+    app.press(ENTER)
+    app.wait_for("Loading games")
+    (folder / "wait").unlink()
+    app.wait_for("Won against Death Knight")
+    app.hotkey(1)
+    _wait_until(lambda: "No game" in said.read_text())
+    app.press(TAB, CTRL)
+    app.press(TAB, CTRL)
+    app.wait_for("&Look up cards")
+    app.type("shield block")
+    app.press(ENTER)
+    app.wait_for("Shield Block, 2 mana, spell.")
+    app.press(SOUNDS, CTRL)
+    app.wait_for("Play")
+    app.press(ENTER)
+    _wait_until(lambda: "Play" in _heard(folder))
+    (install / "Logs").rename(install / "No logs")
+    app.hotkey(1)
+    _wait_until(lambda: said.read_text().endswith(f"{install}\n"))
+
+
+def test_a_folder_and_volume_you_choose_are_used_at_once(tmp_path: Path) -> None:
+    install = write_hearthstone(tmp_path, "CORE_EX1_606_Play")
+    (install / "Hearthstone.exe").touch()
+    (tmp_path / "find").touch()
+    (tmp_path / "playing").touch()
+    (tmp_path / "taken.txt").touch()
+    # Windows lets nobody read a folder as a file, as if another program had it.
+    (tmp_path / "home" / ".stonereader" / "preferences.json").mkdir(parents=True)
+
+    args = "-c", _TO_SET_UP, str(tmp_path)
+    run(tmp_path, _choose_a_folder_and_volume, args, program_files="empty")
+
+    refused = (
+        f"Hearthstone isn't in {install / 'Logs' / _SESSION}. There's no "
+        "Hearthstone.exe there. Choose the folder that has it, or leave this empty."
+    )
+
+    assert (tmp_path / "said.txt").read_text().splitlines()[2:] == [
+        "Hearthstone has no logs in Program Files",
+        refused,
+        "No game is being played",
+        f"Hearthstone has no logs in {install}",
+    ]
+    assert _heard(tmp_path).splitlines()[1] == "CORE_EX1_606_Play, 89%, 7"

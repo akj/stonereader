@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import threading
 import time
+import wave
+from array import array
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 
 from stonereader.prototype import sounds
@@ -56,14 +59,34 @@ class Speakers:
         self._heard = heard
 
     def PlaySoundW(self, wav: bytes | None, _module: None, how: int) -> bool:
+        heard = "stop" if wav is None else f"{_told(wav)}, {how}"
         with self._heard.open("a", encoding="utf-8") as file:
-            print("stop" if wav is None else f"{wav.decode()}, {how}", file=file)
-        return b"Death" not in (wav or b"")
+            print(heard, file=file)
+        return "Death" not in heard
+
+
+_decoded: list[str] = []
 
 
 def decode(clip: bytes) -> bytes:
+    """Return a real WAV file, whose length is its clip's place among those decoded.
+
+    So it can be told from the others however quiet it is.
+    """
     assert threading.current_thread() is not threading.main_thread()
-    return clip
+    _decoded.append(clip.decode())
+    wav = BytesIO()
+    with wave.open(wav, "wb") as sound:
+        sound.setparams((1, 2, 48_000, 0, "NONE", ""))
+        sound.writeframes(array("h", [10_000] * len(_decoded)).tobytes())
+    return wav.getvalue()
+
+
+def _told(wav: bytes) -> str:
+    with wave.open(BytesIO(wav)) as sound:
+        samples = array("h", sound.readframes(sound.getnframes()))
+    # They go by the square of the volume.
+    return f"{_decoded[len(samples) - 1]}, {round(samples[0] ** 0.5)}%"
 
 
 def use(folder: Path) -> None:

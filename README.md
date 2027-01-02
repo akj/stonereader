@@ -68,6 +68,22 @@ Card names come from [HearthstoneJSON](https://hearthstonejson.com) and are
 downloaded once a day at most. Battlegrounds Duos games are listed but can't be
 read yet.
 
+### Settings
+
+Settings in the File menu has three things you can change:
+
+- **Hotkeys:** the keys to hold and the key to press for each of the two hotkeys
+  above. New ones work as soon as you press OK. If another program has the keys you
+  chose, or your other hotkey uses them, StoneReader says so and keeps the old ones.
+- **Hearthstone's folder:** leave it empty if Hearthstone is in Program Files.
+  Otherwise choose the folder that has `Hearthstone.exe` in it.
+- **Volume of card sounds:** how loud StoneReader plays them. Windows, your screen
+  reader and Hearthstone stay as loud as they are.
+
+"Put everything back to normal" undoes all three. If another program has a hotkey's
+usual keys by now, StoneReader says so, and that hotkey stays as it is. What you chose
+is kept in `.stonereader\preferences.json` in your user folder.
+
 ### Card sounds
 
 The sounds come from the Hearthstone installed on your computer. StoneReader
