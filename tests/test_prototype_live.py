@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import gzip
 import json
+import tracemalloc
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -47,17 +49,23 @@ def deck_code() -> str:
     return write_deckstring(pairs + singles, [numbers["Deathwing"]], FormatType.FT_WILD)
 
 
-def during[T](tmp_path: Path, log: str, question: Callable[[LiveGame], T]) -> T | str:
+def during[T](
+    tmp_path: Path,
+    log: str,
+    question: Callable[[LiveGame], T],
+    began: str = f"{datetime.now():%Y_%m_%d}_00_00_00",
+    queued: tuple[str, ...] = ("I 02:27:00.0000000",),
+) -> T | str:
     """Ask while Hearthstone has written this much of its log."""
-    session = tmp_path / "Hearthstone_2026_01_02_21_00_00"
+    session = tmp_path / f"Hearthstone_{began}"
     session.mkdir()
     (session / "Power.log").write_text(log, encoding="utf-8")
-    stamp = "I 02:27:00.0000000"
-    (session / "Decks.log").write_text(
+    decks = [
         f"{stamp} Finding Game With Deck:\n{stamp} ### Odyn\n"
-        f"{stamp} # Deck ID: 1\n{stamp} {deck_code()}\n",
-        encoding="utf-8",
-    )
+        f"{stamp} # Deck ID: 1\n{stamp} {deck_code()}\n"
+        for stamp in queued
+    ]
+    (session / "Decks.log").write_text("".join(decks), encoding="utf-8")
     return ask(question, tmp_path, CARDS)
 
 
@@ -193,7 +201,7 @@ def test_keys_say_when_they_have_nothing_to_tell(tmp_path: Path) -> None:
 
 def test_a_game_cut_off_before_the_last_login_is_over(tmp_path: Path) -> None:
     during(tmp_path, WIN[: len(WIN) // 2], deck_left)
-    login = tmp_path / "Hearthstone_2026_01_03_09_00_00"
+    login = tmp_path / f"Hearthstone_{datetime.now():%Y_%m_%d}_09_00_00"
     login.mkdir()
     (login / "Decks.log").write_text("", encoding="utf-8")
 
@@ -204,6 +212,53 @@ def test_a_game_cut_off_before_the_last_login_is_over(tmp_path: Path) -> None:
     (login / "Power.log").write_text(later, encoding="utf-8")
 
     assert " cards left: " in ask(deck_left, tmp_path, CARDS)
+
+
+HALF = WIN[: WIN.rindex("\n", 0, len(WIN) // 2) + 1]
+EARLIER = WIN.replace("D 02:", "D 01:").replace(
+    "GAME_SEED value=17", "GAME_SEED value=18"
+)
+
+
+def _filler(megabytes: int) -> str:
+    line = "D 02:31:30.0000000 PowerTaskList.DebugPrintPower() - \n"
+    return line * (megabytes * 1_000_000 // len(line))
+
+
+def test_a_long_evening_is_not_read_again_for_each_answer(tmp_path: Path) -> None:
+    answer = during(tmp_path, _filler(64) + EARLIER + HALF, deck_left)
+    tracemalloc.start()
+
+    assert ask(deck_left, tmp_path, CARDS) == answer
+
+    most_held = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert " cards left: " in answer
+    assert most_held < 32_000_000
+
+
+def test_every_reconnect_is_followed_back_to_the_start(tmp_path: Path) -> None:
+    # A reconnect only lists where everything is by now, such as a card they drew.
+    again = WIN[: WIN.index("D 02:27:59.0277891 GameState.DebugPrintPower() - TAG_")]
+    before, drawn = again.replace("D 02:", "D 03:").split("ID=36 ")
+    line = "\nD 03:27:59.0277891 GameState.DebugPrintPower() -         tag="
+    now = f"{line}TURN value=10{line}STEP value=MAIN_ACTION"
+    before = before.replace("GAME_SEED value=17", f"GAME_SEED value=17{now}")
+    again = f"{before}ID=36 {drawn.replace('value=DECK', 'value=HAND', 1)}"
+
+    page = _hand(tmp_path, EARLIER + HALF + _filler(5) + again + again)
+
+    assert page.rows[1].text == "Held since turn 2"
+
+
+def test_the_deck_is_known_after_hearthstone_was_open_for_a_day(tmp_path: Path) -> None:
+    yesterday = EARLIER.replace("D 01:", "D 23:")
+    log = yesterday + _filler(5) + EARLIER + HALF
+    queued = ("I 22:59:00.0000000", "I 02:27:00.0000000")
+
+    answer = during(tmp_path, log, deck_left, "2026_01_02_00_00_00", queued)
+
+    assert " cards left: " in answer
 
 
 class _Windows:
