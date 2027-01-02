@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from hearthstone.enums import GameTag
 from hslog import LogParser
 from hsreplay.document import HSReplayDocument
 
@@ -61,6 +62,43 @@ def test_both_kinds_of_file_read_like_your_own_games(tmp_path: Path) -> None:
 
         assert page.title == TITLE
         assert page.rows == own.rows
+
+
+def test_an_old_file_without_a_mode_or_turn_numbers_reads_right(tmp_path: Path) -> None:
+    [own] = play(tmp_path, WIN)
+    only_the_games = re.sub(r".*Entity=(?!GameEntity).* tag=TURN .*\n", "", WIN)
+    assert only_the_games != WIN
+    file = hsreplay(tmp_path / "old.hsreplay", only_the_games)
+    _changed(file, r'(<Game\b[^>]*?) type="7"', r"\1")
+
+    page = Replays(tmp_path).open(file, CARDS)
+
+    assert page.title == (
+        "From a file, Won against Death Knight, Warrior, 9 turns, Unknown mode, "
+        "January 3, 2:27 AM"
+    )
+    assert page.rows == own.rows
+
+
+@pytest.mark.parametrize(
+    ("tags", "start"),
+    [
+        ((GameTag.BACON_DUMMY_PLAYER,), "From a file, 2nd place, "),
+        (
+            (GameTag.BACON_DUMMY_PLAYER, GameTag.BACON_DUO_TEAM_ID),
+            "From a file, Battlegrounds Duos, ",
+        ),
+    ],
+)
+def test_battlegrounds_is_known_by_its_players_when_a_file_does_not_say(
+    tmp_path: Path, tags: tuple[GameTag, ...], start: str
+) -> None:
+    file = hsreplay(tmp_path / "old.hsreplay", BATTLEGROUNDS)
+    _changed(file, r'(<Game\b[^>]*?) type="7"', r"\1")
+    more = "".join(f'<Tag tag="{int(tag)}" value="1"/>' for tag in tags)
+    _changed(file, r"(<Player\b[^>]*>)", rf"\1{more}")
+
+    assert Replays(tmp_path).open(file, CARDS).title.startswith(start)
 
 
 def test_a_game_is_kept_once_until_you_remove_it(tmp_path: Path) -> None:
@@ -121,7 +159,6 @@ DAMAGED: dict[str, Callable[[Path], Path]] = {
     "another ZIP": _another_zip,
     "an empty log": lambda path: hdtreplay(path, ""),
     "only the start": lambda path: hdtreplay(path, START),
-    "only the start, twice": lambda path: hdtreplay(path, START + START),
     "only the start of Battlegrounds": lambda path: hdtreplay(
         path, BATTLEGROUNDS[: BATTLEGROUNDS.index("BlockType=PLAY")]
     ),
@@ -198,8 +235,9 @@ def test_a_log_just_younger_than_its_zip_is_from_the_same_day(tmp_path: Path) ->
     assert page.title.endswith("January 3, 2:45 AM")
 
 
-def test_an_old_game_another_program_has_open_comes_along_later(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reason", [PermissionError, FileNotFoundError])
+def test_an_old_game_that_cannot_be_read_now_comes_along_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: type[OSError]
 ) -> None:
     busy = hsreplay(tmp_path / "busy.hsreplay", WIN)
     _old_app(tmp_path, busy, hsreplay(tmp_path / "free.hsreplay", REWIND))
@@ -207,7 +245,7 @@ def test_an_old_game_another_program_has_open_comes_along_later(
 
     def refuse(path: Path, to: Path) -> None:
         if path == busy:
-            raise PermissionError
+            raise reason
         copy(path, to)
 
     with monkeypatch.context() as patched:

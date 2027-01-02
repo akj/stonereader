@@ -25,6 +25,7 @@ from stonereader.prototype.wording import FORMATS, count, day
 logger = logging.getLogger(__name__)
 
 _MODES: dict[int, str] = {
+    GameType.GT_UNKNOWN: "Unknown mode",
     GameType.GT_VS_AI: "Practice",
     GameType.GT_VS_FRIEND: "Friendly",
     GameType.GT_ARENA: "Arena",
@@ -146,7 +147,10 @@ def read_game(log: GameLog, cards: Cards) -> GamePage:
         text = "Hearthstone's log has no plays for this game."
         rows = [Row(text, text)]
     result = _RESULTS.get(table.players[True].tag(GameTag.PLAYSTATE), "Unfinished")
-    turns = table.players[True].tag(GameTag.TURN)
+    # Hearthstone didn't always count each player's turns.
+    turns = table.players[True].tag(GameTag.TURN) or sum(
+        row.text.startswith("Your turn ") for row in rows
+    )
     mode = _MODES.get(log.game_type, "Other mode")
     if log.game_type in _COUNTED:
         mode = f"{mode} {FORMATS.get(log.format_type, '')}".strip()

@@ -25,7 +25,7 @@ from threading import get_ident
 from typing import Any
 from xml.etree import ElementTree
 
-from hearthstone.enums import BlockType, GameTag, PlayState
+from hearthstone.enums import BlockType, GameTag, GameType, PlayState
 from hslog.packets import Block, TagChange
 from hsreplay.document import HSReplayDocument
 
@@ -34,7 +34,7 @@ from stonereader.prototype.files import old_app, write
 from stonereader.prototype.games import GamePage, read_game
 from stonereader.prototype.logs import GameLog, lone_game
 from stonereader.prototype.pages import Page, notice
-from stonereader.prototype.table import walk
+from stonereader.prototype.table import entity_id, walk
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +99,8 @@ class Replays:
             try:
                 with self._snapshot(path) as (snapshot, copy):
                     _keep(snapshot, copy)
-            except FileNotFoundError:
-                logger.warning("the old app's %s is gone", path)
-            except OSError:  # Another program may have it open, so try next time.
+            except OSError:
+                # Another program may have it open, or its drive isn't there now.
                 logger.exception("could not bring over %s", path)
                 continue
             write(list_of_done, json.dumps(done := [*done, saved]).encode())
@@ -160,7 +159,7 @@ def _page(path: Path, cards: Cards) -> GamePage:
     # A file that's cut short can still start like a game.
     if not any(map(_is_news, chain.from_iterable(tree.packets for tree in log.trees))):
         raise ValueError("nothing happens in this game")
-    page = read_game(log, cards)
+    page = read_game(replace(log, game_type=log.game_type or _mode(log)), cards)
     return replace(page, title=f"From a file, {page.title}", file=path)
 
 
@@ -171,8 +170,19 @@ def _has_two_players(players: list[Any]) -> bool:
         for player in players
         if dict(player.tags).get(GameTag.CONTROLLER) == player.player_id
     }
-    places = {player.entity for player in players}
+    places = {entity_id(player.entity) for player in players}
     return len(players) == len(numbers) == len(places) == 2
+
+
+def _mode(log: GameLog) -> GameType:
+    """Tell Battlegrounds by its players, for an older file that doesn't say."""
+    players = chain.from_iterable(tree.packets[0].players for tree in log.trees)
+    tags = {tag for player in players for tag, _value in player.tags}
+    if GameTag.BACON_DUO_TEAM_ID in tags:
+        return GameType.GT_BATTLEGROUNDS_DUO
+    if GameTag.BACON_DUMMY_PLAYER in tags:
+        return GameType.GT_BATTLEGROUNDS
+    return GameType.GT_UNKNOWN
 
 
 def _is_news(packet: Any) -> bool:
