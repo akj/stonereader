@@ -25,6 +25,10 @@ WIN, REWIND = (
     gzip.decompress((FIXTURES / f"ranked_{name}.log.gz").read_bytes()).decode()
     for name in ("win", "rewind")
 )
+WATCHING, STOPPED = (
+    f"D 21:20:00.0000000 ================== {what} ==================\n"
+    for what in ("Begin Spectating 1st player", "End Spectator Mode")
+)
 CARDS = Cards(json.loads((FIXTURES / "cards.json").read_text(encoding="utf-8")))
 DECKS = """\
 I 21:26:00.0000000 Finding Game With Deck:
@@ -232,6 +236,29 @@ def test_a_reconnect_after_a_restart_continues_the_same_game(tmp_path: Path) -> 
         "Won against Death Knight, Odyn Warrior, 9 turns, Ranked Wild, "
         "January 3, 2:27 AM"
     )
+
+
+def test_a_game_you_only_watched_is_marked(tmp_path: Path) -> None:
+    played, watched = play(tmp_path, f"{WATCHING}{REWIND}{STOPPED}{WIN}")
+
+    assert played.title.startswith("Won against Death Knight, Odyn Warrior, ")
+    # The deck you queued with before isn't the one you watched.
+    assert watched.title == (
+        "Watched, Won against Rogue, Druid, 7 turns, Ranked Wild, January 2, 9:26 PM"
+    )
+
+
+def test_a_watched_game_is_marked_even_if_it_was_saved_without_that(
+    tmp_path: Path,
+) -> None:
+    # StoneReader used to save the same lines, but not the ones about watching.
+    [_, before] = play(tmp_path, REWIND + WIN)
+
+    [_, now] = play(tmp_path, f"{WATCHING}{REWIND}{STOPPED}{WIN}")
+
+    assert before.title.startswith("Won against Rogue, Giants Druid")
+    assert now.title.startswith("Watched, Won against Rogue, Druid")
+    assert now.rows == before.rows
 
 
 def test_a_game_outlives_hearthstones_log_of_it(tmp_path: Path) -> None:

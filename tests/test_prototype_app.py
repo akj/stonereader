@@ -96,6 +96,8 @@ def test_saved_games_open_after_hearthstone_deletes_its_logs(tmp_path: Path) -> 
 def _visit_each_tab(_session: Path, app: App) -> None:
     app.wait_for("Won against Death Knight")
     app.press(TAB, CTRL)
+    app.wait_for("All decks, 0 wins, 0 losses")
+    app.press(DOWN)
     app.wait_for("Odyn, Wild Warrior")
     app.press(ENTER)
     app.wait_for("2 mana, 2 cards")

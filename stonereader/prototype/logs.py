@@ -16,7 +16,7 @@ import logging
 import re
 import zlib
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from itertools import chain, groupby, takewhile
 from os import SEEK_END
@@ -41,16 +41,23 @@ _DECK = re.compile(
     r"^I \S+ # Deck ID: (\d+)\s*^I \S+ (\S+)",
     re.MULTILINE,
 )
+# What Hearthstone logs when you start and stop watching someone else play.
+_SPECTATING = b"================== "
+_FIRST_TURN = b" Entity=GameEntity tag=STEP value=MAIN_"
 _DAMAGED = (gzip.BadGzipFile, EOFError, zlib.error)
 _PIECE = 1024 * 1024
 
 
 @dataclass(frozen=True)
 class Deck:
-    """A deck's name, and the code Hearthstone has for its cards."""
+    """A deck's name, the code for its cards, and Hearthstone's number for it.
+
+    Only the number stays the same when you edit it.
+    """
 
     name: str
     code: str
+    number: str
 
 
 @dataclass(frozen=True)
@@ -59,6 +66,7 @@ class GameLog:
 
     started: datetime
     deck: Deck | None
+    watched: bool
     trees: tuple[Any, ...]
     game_type: int
     format_type: int
@@ -72,6 +80,7 @@ class _Stretch:
     seed: bytes
     deck: Deck | None
     log: bytes
+    watched: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,7 +89,6 @@ class _Listed:
 
     at: datetime
     queued: bool
-    number: str
     deck: Deck
 
 
@@ -110,7 +118,9 @@ def save(log: Path, copy: Path) -> None:
                     line
                     for line in lines
                     # Power.log repeats each packet once it's on screen.
-                    if log.name != "Power.log" or b"GameState." in line[:40]
+                    if log.name != "Power.log"
+                    or b"GameState." in line[:40]
+                    or _SPECTATING in line[:40]
                 ]
             )
     except FileNotFoundError:  # Not every session has both logs.
@@ -122,7 +132,8 @@ def save(log: Path, copy: Path) -> None:
         pass
     except _DAMAGED:
         damaged = copy.read_bytes()
-    if not now.startswith(saved):
+    # The first copies left out which games you watched.
+    if not now.startswith(saved) and not _unmarked(now).startswith(saved):
         raise OSError(f"Hearthstone's {log.name} no longer has all that was saved")
     if now == saved:
         return
@@ -132,13 +143,26 @@ def save(log: Path, copy: Path) -> None:
     write(copy, gzip.compress(now, compresslevel=6))
 
 
-def games(folder: Path) -> Iterator[GameLog]:
-    """Yield every game in Hearthstone's sessions or the saved ones, newest first."""
+def _unmarked(log: bytes) -> bytes:
+    """Return a log without what it says about watching."""
+    kept, at = [], 0
+    for start, end in _lines(log, _SPECTATING):
+        kept.append(log[at:start])
+        at = end
+    return b"".join([*kept, log[at:]])
+
+
+def games(folder: Path, brief: bool = False) -> Iterator[GameLog]:
+    """Yield every game in Hearthstone's sessions or the saved ones, newest first.
+
+    A brief one has only its opening and who won, which takes a moment to read.
+    """
     stretches = chain.from_iterable(map(_stretches, sessions(folder)))
     # A reconnect starts the same game again, which its seed gives away. If
     # Hearthstone had to restart, it does so in the next session.
     for _, again in groupby(stretches, key=lambda stretch: stretch.seed):
-        yield _read([*again][::-1])
+        found = [*again][::-1]
+        yield _read([_brief(each) for each in found] if brief else found)
 
 
 def current(logs_dir: Path) -> GameLog | None:
@@ -156,29 +180,31 @@ def current(logs_dir: Path) -> GameLog | None:
     return _read([last, *before][::-1])
 
 
-def decks(saved_dir: Path) -> list[tuple[Deck, datetime | None]]:
+def decks(saved_dir: Path) -> list[tuple[list[Deck], datetime | None]]:
     """Return the decks Hearthstone has now, and when each was last played.
 
-    The last one played comes first, and any never seen played come last.
+    The last one played comes first, and any never seen played come last. Decks
+    that share a name and every card come together.
     """
     current: dict[str, Deck] = {}
     played: dict[str, datetime] = {}
     for session in sessions(saved_dir):
         found = _listed(session)
-        current = current or {listed.number: listed.deck for listed in found}
+        current = current or {listed.deck.number: listed.deck for listed in found}
         for listed in reversed(found):
             if listed.queued:
-                played.setdefault(listed.number, listed.at)
-    # Two decks can share a name and every card.
-    last: dict[Deck, datetime] = {}
-    for number, deck in current.items():
-        at = played.get(number, datetime.min)
-        last[deck] = max(at, last.get(deck, at))
-    ordered = sorted(last, key=lambda deck: deck.name)
-    ordered.sort(key=lambda deck: last[deck], reverse=True)
-    return [
-        (deck, None if last[deck] == datetime.min else last[deck]) for deck in ordered
+                played.setdefault(listed.deck.number, listed.at)
+    alike: dict[tuple[str, str], list[Deck]] = {}
+    for deck in sorted(current.values(), key=lambda deck: deck.name):
+        alike.setdefault((deck.name, deck.code), []).append(deck)
+    found = [
+        (
+            same,
+            max((played[d.number] for d in same if d.number in played), default=None),
+        )
+        for same in alike.values()
     ]
+    return sorted(found, key=lambda each: each[1] or datetime.min, reverse=True)
 
 
 def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
@@ -202,6 +228,10 @@ def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
     found = list(_starts(log))
     times = _dated(began, [match[1].decode("utf-8", "replace") for match in found])
     queued = [listed for listed in _listed(session) if listed.queued]
+    marks = [
+        (mark, b" End Spectator " not in log[mark:past])
+        for mark, past in _lines(log, _SPECTATING)
+    ]
     end = len(log)
     for number in reversed(range(len(found))):
         start, at = found[number].start(), times[number]
@@ -209,24 +239,40 @@ def _stretches(session: Path, whole: bool = True) -> Iterator[_Stretch]:
         previous = times[number - 1] if number else began
         decks = [each.deck for each in queued if previous <= each.at <= at]
         seed = _seed(log, start, end) or f"{session.name} {number}".encode()
-        deck = decks[-1] if decks else None
-        yield _Stretch(at, seed, deck, log[start:end])
+        watched = next((on for mark, on in reversed(marks) if mark < start), False)
+        deck = decks[-1] if decks and not watched else None
+        yield _Stretch(at, seed, deck, log[start:end], watched)
         end = start
 
 
 def _starts(log: bytes) -> Iterator[re.Match[bytes]]:
-    """Find where games start, in a moment even in a log of 100 MB."""
-    at = log.find(b"CREATE_GAME")
-    while at >= 0:
-        if match := _GAME_STARTS.match(log, log.rfind(b"\n", 0, at) + 1):
+    """Find where games start."""
+    for start, _end in _lines(log, b"CREATE_GAME"):
+        if match := _GAME_STARTS.match(log, start):
             yield match
-        at = log.find(b"CREATE_GAME", at + 1)
+
+
+def _lines(log: bytes, text: bytes, start: int = 0) -> Iterator[tuple[int, int]]:
+    """Find the lines with a text, in a moment even in a log of 100 MB."""
+    at = log.find(text, start)
+    while at >= 0:
+        end = log.find(b"\n", at) + 1 or len(log)
+        yield log.rfind(b"\n", 0, at) + 1, end
+        at = log.find(text, end)
 
 
 def _seed(log: bytes, start: int, end: int) -> bytes | None:
     """Return what tells the game that starts here from every other."""
     match = _SEED.search(log, start, min(end, start + 4096))
     return match[1] if match else None
+
+
+def _brief(stretch: _Stretch) -> _Stretch:
+    """Cut a game down to its opening, which shows who's who, and who won."""
+    log = stretch.log
+    turn, _end = next(_lines(log, _FIRST_TURN), (len(log), 0))
+    won = [log[start:end] for start, end in _lines(log, b" tag=PLAYSTATE ", turn)]
+    return replace(stretch, log=b"".join([log[:turn], *won]))
 
 
 def _read(stretches: list[_Stretch]) -> GameLog:
@@ -245,6 +291,7 @@ def _read(stretches: list[_Stretch]) -> GameLog:
     return GameLog(
         started=stretches[0].at,
         deck=stretches[0].deck,
+        watched=stretches[0].watched,
         trees=tuple(parser.games),
         game_type=int(parser.game_meta.get("GameType", 0)),
         format_type=int(parser.game_meta.get("FormatType", 0)),
@@ -275,7 +322,7 @@ def _listed(session: Path) -> list[_Listed]:
     found = list(_DECK.finditer(text))
     times = _dated(began, [match[1] for match in found])
     return [
-        _Listed(at, bool(match[2]), number=match[4], deck=Deck(match[3], match[5]))
+        _Listed(at, bool(match[2]), deck=Deck(match[3], match[5], number=match[4]))
         for at, match in zip(times, found, strict=True)
     ]
 

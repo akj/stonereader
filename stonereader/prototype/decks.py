@@ -1,9 +1,9 @@
-"""Your decks, as Hearthstone last listed them, and the cards in each."""
+"""Your decks, as Hearthstone last listed them: their cards and their record."""
 
 from __future__ import annotations
 
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
@@ -12,6 +12,7 @@ from pathlib import Path
 from hearthstone import deckstrings
 
 from stonereader.prototype.cards import Cards
+from stonereader.prototype.games import Result
 from stonereader.prototype.logs import Deck, decks
 from stonereader.prototype.pages import Page, Row, notice
 from stonereader.prototype.wording import FORMATS, count, day, listed
@@ -31,25 +32,50 @@ class _Entry:
     brings: list[str]
 
 
-def load_decks(saved_dir: Path, cards: Cards) -> list[Page]:
-    """Return a page for each deck, the last one played first."""
+def load_decks(saved_dir: Path, cards: Cards, results: list[Result]) -> list[Page]:
+    """Return a page for all your decks, then one for each, last played first."""
     pages = []
-    for deck, played in decks(saved_dir):
+    for same, played in decks(saved_dir):
+        deck, numbers = same[0], {each.number for each in same}
+        its = [result for result in results if result.deck in numbers]
         try:
-            pages.append(_page(deck, played, cards))
+            pages.append(_page(deck, played, cards, its))
         except Exception as exc:  # One odd deck must not hide the others.
             logger.exception("could not read the deck %s", deck.name)
             text = f"StoneReader could not read this deck: {exc!r}"
             pages.append(notice(text, f"{deck.name}, unreadable"))
+    if pages:
+        rows = _against(results) or notice("No games won or lost yet").rows
+        pages.insert(0, Page(f"All decks, {_record(results)}", rows))
     return pages
 
 
-def _page(deck: Deck, played: datetime | None, cards: Cards) -> Page:
+def _record(results: list[Result]) -> str:
+    wins = sum(result.won for result in results)
+    losses = len(results) - wins
+    return f"{count(wins, 'win')}, {losses} {'loss' if losses == 1 else 'losses'}"
+
+
+def _against(results: list[Result]) -> list[Row]:
+    """Return the record against each class, the one you met most first."""
+    rows = []
+    for against, _met in Counter(each.against for each in results).most_common():
+        record = _record([each for each in results if each.against == against])
+        text = f"Against {against}, {record}"
+        rows.append(Row(text, text))
+    return rows
+
+
+def _page(
+    deck: Deck, played: datetime | None, cards: Cards, results: list[Result]
+) -> Page:
     parsed = deckstrings.Deck.from_deckstring(deck.code)
     kind = f"{FORMATS.get(parsed.format, '')} {cards.class_name(cards.id(parsed.heroes[0]))}"
     parts = [deck.name, kind.strip()]
-    if played is not None:
-        parts.append(f"last played {day(played)}")
+    if played is None:
+        parts.append("no games yet")
+    else:
+        parts += [_record(results), f"last played {day(played)}"]
     brings: dict[int, list[str]] = defaultdict(list)
     for number, _copies, owner in parsed.sideboards:
         brings[owner].append(cards.id(number))
@@ -73,8 +99,11 @@ def _page(deck: Deck, played: datetime | None, cards: Cards) -> Page:
         text = f"{'Unknown cost' if cost is None else f'{cost} mana'}, {size}"
         details = "\n".join(row.details for row in inside)
         rows += [Row(text, details, heading=True), *inside]
-    title = ", ".join(parts)
-    return Page(title, rows) if rows else notice("This deck has no cards yet", title)
+    rows = rows or notice("This deck has no cards yet").rows
+    if against := _against(results):
+        details = "\n".join(row.details for row in against)
+        rows += [Row(_record(results), details, heading=True), *against]
+    return Page(", ".join(parts), rows)
 
 
 def _row(entry: _Entry, cards: Cards) -> Row:

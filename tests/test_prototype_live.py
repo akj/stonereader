@@ -111,7 +111,7 @@ def test_cards_that_left_without_being_seen_are_not_claimed(
         table.entity(number).tags = {GameTag.ZONE: zone, GameTag.CONTROLLER: 1}
     numbers = {c["name"]: c["dbfId"] for c in DATA if c.get("collectible")}
     pair, hero = [(numbers["Shield Block"], 2)], [numbers["Deathwing"]]
-    deck = Deck("Two cards", write_deckstring(pair, hero, FormatType.FT_WILD))
+    deck = Deck("Two cards", write_deckstring(pair, hero, FormatType.FT_WILD), "1")
 
     assert deck_left(LiveGame(deck, table, started={1: "", 2: ""})) == answer
 
