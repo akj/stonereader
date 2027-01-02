@@ -110,6 +110,31 @@ def test_a_game_reads_as_plays_with_what_they_caused(tmp_path: Path) -> None:
     ]
 
 
+def test_each_play_is_about_the_card_that_acted(tmp_path: Path) -> None:
+    [game] = play(tmp_path, WIN)
+    texts = [row.text for row in game.rows]
+
+    turn = next(
+        n for n, text in enumerate(texts) if text.startswith("Opponent's turn 5")
+    )
+    assert [[c.name for c in row.cards] for row in game.rows[turn : turn + 14]] == [
+        [],
+        ["Terror Run"],
+        ["Terror Run"],
+        ["Nesting Raptor"],
+        ["Scion of Insight"],
+        ["Chillfallen Baron"],
+        ["Elise the Navigator"],
+        ["Thassarian Arthas"],  # Their hero.
+        [],  # A buff ran out.
+        [],
+        ["Sphere of Sapience"],
+        ["Quality Assurance"],  # The turn drew it.
+        ["Armor Up!"],
+        ["Sanitize"],
+    ]
+
+
 def test_the_coin_is_not_replaced_and_hidden_cards_keep_names(tmp_path: Path) -> None:
     [game] = play(tmp_path, REWIND)
     texts = [row.text for row in game.rows]

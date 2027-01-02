@@ -143,4 +143,5 @@ def _row(entry: _Entry, cards: Cards) -> Row:
     if entry.brings:
         text += f", with {listed(map(cards.name, entry.brings))}"
     shown = [entry.card_id, *entry.brings]
-    return Row(text, "\n".join(cards.describe(card_id, {}) for card_id in shown))
+    details = "\n".join(cards.describe(card_id, {}) for card_id in shown)
+    return Row(text, details, cards=cards.about(*shown))

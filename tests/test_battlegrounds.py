@@ -63,6 +63,32 @@ def test_a_game_reads_as_shop_plays_and_the_fight_after_them(tmp_path: Path) -> 
         "Methodical Madness, Soul Rewinder, Shadowdancer and Void Pup Trainer. "
         "6 of your minions gained +2/+2, your Tichondrius gained +20/+20",
     ]
+    assert [[c.name for c in row.cards] for row in game.rows[start : start + 7]] == [
+        [],
+        [
+            "Sewer Rat",
+            "Banana Slamma",
+            "Dauntless Adventurer",
+            "Graveyard Skulker",
+            "Eonar's Favor",
+            "Tichondrius",
+            "Ashen Corruptor",
+        ],
+        ["Imp-erial"],
+        ["Ashen Corruptor"],
+        ["Tichondrius"],
+        ["Tichondrius"],
+        [
+            "Prickly Piper",
+            "Methodical Madness",
+            "Wrath Weaver",
+            "Ashen Corruptor",
+            "Temple Keeper",
+            "Maw Caster",
+            "Laboratory Assistant",
+        ],
+    ]
+    assert [c.name for c in game.rows[0].cards] == ["Trapper Maiev"]
     assert [
         row.text for row in game.rows if row.heading and "Round" not in row.text
     ] == [

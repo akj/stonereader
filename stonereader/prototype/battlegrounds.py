@@ -21,7 +21,7 @@ from hearthstone.enums import (
 )
 from hslog import packets
 
-from stonereader.prototype.pages import Row
+from stonereader.prototype.pages import Card, Row
 from stonereader.prototype.table import (
     Entity,
     Fact,
@@ -80,6 +80,7 @@ class _Moment:
     is_play: bool = True
     # What the cards say, as they were when it happened.
     cards: dict[str, str] = field(default_factory=dict)
+    about: tuple[Card, ...] = ()
     own: set[int] = field(default_factory=set)
     facts: list[Fact] = field(default_factory=list)
     refreshed: bool = False
@@ -255,6 +256,7 @@ class _Story:
             moment.head = f"{'Sold' if moment.sold else 'Bought'} {table.name(target)}"
             moment.own.add(target.id)
             moment.cards = self._cards([target], on_offer=not moment.sold)
+            moment.about = self._about([target])
         elif card.card_id == _REFRESH:
             moment.refreshed = True
         elif card.card_id == _FREEZE:
@@ -276,6 +278,7 @@ class _Story:
                 moment.head += f", choosing {table.name(option)}"
                 involved.append(option)
             moment.cards = self._cards(involved)
+            moment.about = self._about([card])
         return moment
 
     def _chose(self, packet: packets.ChosenEntities) -> None:
@@ -289,7 +292,8 @@ class _Story:
         if offered.type == ChoiceType.MULLIGAN:
             hero = listed(map(table.name, chosen))
             text = f"You picked {hero} over {listed(passed)}"
-            self.rows.append(Row(text, f"{text}.", heading=True))
+            about = table.cards.about(*(card.card_id for card in chosen))
+            self.rows.append(Row(text, f"{text}.", heading=True, cards=about))
         elif self.moment is not None:
             self.moment.facts += [
                 replace(table.fact("chose", card), others=passed) for card in chosen
@@ -313,7 +317,7 @@ class _Story:
         offers = self._tavern()
         text = f"Tavern offers {listed(map(table.name, offers))}"
         lines = [f"{text}.", *self._cards(offers, on_offer=True).values()]
-        self.rows.append(Row(text, "\n".join(lines)))
+        self.rows.append(Row(text, "\n".join(lines), cards=self._about(offers)))
 
     def _tavern(self) -> list[Entity]:
         kinds = (CardType.MINION, CardType.BATTLEGROUND_SPELL)
@@ -443,6 +447,7 @@ class _Story:
         if moment.refreshed:
             offers = self._tavern()
             moment.cards = self._cards(offers, on_offer=True)
+            moment.about = self._about(offers)
             text = f"Refreshed: {listed(map(table.name, offers))}"
             text += f". {capital(said)}" if said else ""
         else:
@@ -452,7 +457,8 @@ class _Story:
         for key, line in self._cards(touched).items():
             moment.cards.setdefault(key, line)
         lines = [f"{text}.", *moment.cards.values(), *self._table()]
-        self.rows.append(Row(text, "\n".join(lines)))
+        about = moment.about if moment.is_play else self._about(touched)
+        self.rows.append(Row(text, "\n".join(lines), cards=about))
 
     def _buffs(self, moment: _Moment) -> list[str]:
         """Say which minions gained attack or health, like gains together."""
@@ -561,6 +567,11 @@ class _Story:
             tier = hero.tag(GameTag.PLAYER_TECH_LEVEL)
             lines.append(line + (f", tier {tier}" if tier else ""))
         return lines
+
+    def _about(self, entities: Iterable[Entity]) -> tuple[Card, ...]:
+        """Return the cards among these, which a hero isn't."""
+        ids = [each.card_id for each in entities if each.type != CardType.HERO]
+        return self.table.cards.about(*ids)
 
     def _cards(
         self, entities: Iterable[Entity], on_offer: bool = False

@@ -163,6 +163,14 @@ class App:
                     return text
         raise AssertionError(f"never heard {start!r}, only {self.heard}")
 
+    def go_to_main_window(self) -> None:
+        """Go to the first window there was, past any opened since, as a click would.
+
+        ``heard`` starts over.
+        """
+        self.heard.clear()
+        _user32.SetActiveWindow(self._main)
+
     def rows(self) -> int:
         """Return how many rows the list with the focus has."""
         return _user32.SendMessageW(self._focus(), _LB_GETCOUNT, 0, None)

@@ -115,6 +115,15 @@ def test_a_deck_reads_by_mana_cost(tmp_path: Path) -> None:
         ("Unknown cost, 1 card", True),
         ("unknown card", False),
     ]
+    assert [[c.name for c in row.cards] for row in page.rows] == [
+        [],
+        ["Frostbolt"],
+        [],
+        ["Band Manager", "Ice Block"],
+        ["Fireball"],
+        [],
+        [],
+    ]
     assert page.rows[3].details == (
         "Band Manager, 4 mana, 4/4, minion.\n"
         "Ice Block, 3 mana, spell. Prevent fatal damage."

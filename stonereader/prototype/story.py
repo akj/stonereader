@@ -18,7 +18,7 @@ from hearthstone.enums import (
 )
 from hslog import packets
 
-from stonereader.prototype.pages import Row
+from stonereader.prototype.pages import Card, Row
 from stonereader.prototype.table import (
     HIDDEN,
     Entity,
@@ -401,7 +401,15 @@ class _Story:
             return
         text = ": ".join(filter(None, [head, ", ".join(effects)]))
         text = ". ".join(filter(None, [capital(text), *life]))
-        self.rows.append(Row(text, self._details(text, moment)))
+        details = self._details(text, moment)
+        self.rows.append(Row(text, details, cards=self._about(moment)))
+
+    def _about(self, moment: _Moment) -> tuple[Card, ...]:
+        """Return the card that acted, or else the cards something happened to."""
+        ids = [moment.subject.card_id]
+        if moment.subject.type in _NOT_CARDS:
+            ids = [self._entity(f).card_id for f in moment.facts if not f.is_hero]
+        return self.table.cards.about(*ids)
 
     def _settled(self, fact: Fact, before: _Before) -> Fact:
         """Add what the log only showed after the fact."""
@@ -542,6 +550,8 @@ def _revealed(block: packets.Block, entity: Entity) -> str:
 
 
 _SIDES = (True, False)
+# A turn draws a card and a buff runs out without any card having done it.
+_NOT_CARDS = (CardType.GAME, CardType.PLAYER, CardType.ENCHANTMENT)
 # Facts that put a card in front of you.
 _GIVEN: tuple[FactKind, ...] = (
     "burned",
